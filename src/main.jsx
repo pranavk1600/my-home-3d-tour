@@ -4,158 +4,174 @@ import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react
 import { createRoot } from 'react-dom/client';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { Footprints, Info, X } from 'lucide-react';
-import { LABELS, LEVEL, estimates, openPoints, toWorld } from './house.js';
+import { Footprints, Moon, Sun } from 'lucide-react';
+import { LABELS, LEVEL, toWorld } from './house.js';
 import { createWorld } from './physics.js';
 import { House, shared, solids } from './model.jsx';
 import { Walker, WalkUI } from './walk.jsx';
-import { earth } from './textures.js';
+import { Landscape, site } from './landscape.jsx';
+import { GATES, PLOT } from './site.js';
+import { ANGLES, FLOOR_SHOTS, frame, SUBJECT, topOf } from './framing.js';
 import './base.css';
 import './walk.css';
+import './responsive.css';
 
-const shot = (eye, look, fov = 26) => ({ eye: toWorld(...eye), look: toWorld(...look), fov });
-const CENTRE = [25, 14.75, 13];
-const ANGLES = {
-  approved: { label: 'Approved view', shot: shot([224.2, -132.7, 22], [30, 14, 17], 13.8) },
-  front: { label: 'Front', shot: shot([165, 14.75, 24], CENTRE) },
-  north: { label: 'North side', shot: shot([25, -125, 24], CENTRE) },
-  south: { label: 'South side', shot: shot([25, 155, 24], CENTRE) },
-  rear: { label: 'Rear', shot: shot([-115, 14.75, 24], CENTRE) },
-  top: { label: 'Top', shot: shot([25, 21, 175], [25, 18.5, 0]) },
-};
-const FLOOR_SHOTS = { whole: ANGLES.approved.shot, ground: shot([33, 62, 128], [25, 18.5, 0]), first: shot([33, 62, 138], [24, 18.5, 10]), terrace: shot([112, 92, 112], [27, 18, 18]) };
-const FLOORS = [['whole', 'Whole house'], ['ground', 'Ground'], ['first', 'First'], ['terrace', 'Terrace']];
+const FLOORS = [['whole', 'Whole house', 'Whole'], ['ground', 'Ground', 'Ground'], ['first', 'First', 'First'], ['terrace', 'Terrace', 'Terrace'], ['roof', 'Rooftop', 'Roof']];
+// Phones, upright or on their side, get the compact controls. Tablets and computers keep the full names
+const PHONE = '(max-width: 767px), (max-height: 500px)';
+function useMedia(query) { const [on, set] = useState(() => window.matchMedia(query).matches); useEffect(() => { const m = window.matchMedia(query), f = () => set(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, [query]); return on; }
+// Screen edges covered by the title and the controls
+function covered(W, H) {
+  const box = (q) => document.querySelector(q)?.getBoundingClientRect(), dock = box('.dock'), bar = box('.title'), side = dock && dock.left > W * 0.35, small = window.matchMedia(PHONE).matches, gap = small ? 14 : 24;
+  return { left: gap, right: side ? W - dock.left + gap : gap, top: small ? (bar ? bar.bottom : 48) + 12 : W < 1024 ? 130 : 16, bottom: dock && !side ? H - dock.top + (small ? 26 : 14) : gap };
+}
 
 function OrbitCamera({ shot: e, move }) {
-  const ref = useRef(null), camera = useThree((s) => s.camera), size = useThree((s) => s.size), invalidate = useThree((s) => s.invalidate), first = useRef(true);
+  const ref = useRef(null), camera = useThree((s) => s.camera), size = useThree((s) => s.size), invalidate = useThree((s) => s.invalidate), first = useRef(true), now = useRef({ ox: 0, oy: 0 }), busy = useRef(false), W = size.width, H = size.height, narrow = W < 1024 || H <= 500, upright = Boolean(e.tall && W < 768 && H > W), eyeAt = upright ? e.tall : e.eye;
+  const fit = () => frame({ ...e, eye: eyeAt }, SUBJECT[e.subject], W, H, covered(W, H), narrow);
+  const lens = (fov, ox, oy) => { now.current = { ox, oy }; camera.fov = fov; camera.setViewOffset(W, H, ox, oy, W, H); invalidate(); };
   useEffect(() => {
     const c = ref.current; if (!c) return;
-    camera.near = 5; camera.far = 1500; camera.rotation.order = 'XYZ';
-    const far = Math.max(1, 1.18 / (size.width / size.height)), look = new THREE.Vector3(...e.look), eye = new THREE.Vector3(...e.eye).sub(look).multiplyScalar(far).add(look);
+    camera.near = 5; camera.far = 5000; camera.rotation.order = 'XYZ';
+    const f = fit(), look = new THREE.Vector3(...e.look), eye = new THREE.Vector3(...eyeAt);
     const instant = first.current || window.matchMedia('(prefers-reduced-motion: reduce)').matches; first.current = false;
     const a = new THREE.Spherical().setFromVector3(camera.position.clone().sub(c.target)), b = new THREE.Spherical().setFromVector3(eye.clone().sub(look));
     let turn = b.theta - a.theta; turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-    const from = c.target.clone(), fov = camera.fov, g = { t: 0 };
+    const from = c.target.clone(), fov = camera.fov, { ox, oy } = now.current, g = { t: 0 }, mix = THREE.MathUtils.lerp;
     const apply = () => {
       const t = g.t; c.target.lerpVectors(from, look, t);
-      camera.position.setFromSpherical(new THREE.Spherical(THREE.MathUtils.lerp(a.radius, b.radius, t), THREE.MathUtils.lerp(a.phi, b.phi, t), a.theta + turn * t)).add(c.target);
-      camera.fov = THREE.MathUtils.lerp(fov, e.fov, t); camera.updateProjectionMatrix(); c.update(); invalidate();
+      camera.position.setFromSpherical(new THREE.Spherical(mix(a.radius, b.radius, t), mix(a.phi, b.phi, t), a.theta + turn * t)).add(c.target);
+      lens(mix(fov, f.fov, t), mix(ox, f.ox, t), mix(oy, f.oy, t)); c.update();
     };
     if (instant) { g.t = 1; apply(); return; }
-    c.enabled = false;
-    const tween = gsap.to(g, { t: 1, duration: 1.5, ease: 'power2.inOut', onUpdate: apply, onComplete: () => { c.enabled = true; } });
-    return () => { tween.kill(); c.enabled = true; };
-  }, [e, move]);
-  return <OrbitControls ref={ref} makeDefault enableDamping dampingFactor={0.08} minDistance={35} maxDistance={620} maxPolarAngle={Math.PI / 2 - 0.02} />;
+    c.enabled = false; busy.current = true; const done = () => { c.enabled = true; busy.current = false; };
+    const tween = gsap.to(g, { t: 1, duration: 1.5, ease: 'power2.inOut', onUpdate: apply, onComplete: done });
+    return () => { tween.kill(); done(); };
+  }, [e, move, upright]);
+  // Turning the phone, resizing the window or a change in the controls refits the picture and keeps the visitor's angle
+  useEffect(() => {
+    const refit = () => { if (!busy.current) { const f = fit(); lens(f.fov, f.ox, f.oy); } }; refit();
+    const watch = new ResizeObserver(refit), dock = document.querySelector('.dock'); if (dock) watch.observe(dock);
+    const later = setTimeout(refit, 1700); return () => { watch.disconnect(); clearTimeout(later); };
+  }, [e, W, H]);
+  useEffect(() => () => camera.clearViewOffset(), []);
+  if (import.meta.env.VITE_TEST) window.__orbit = { camera, get target() { return ref.current?.target; }, box: () => { const v = new THREE.Vector3(), r = [1e9, -1e9, 1e9, -1e9]; camera.updateMatrixWorld(); for (const p of SUBJECT[e.subject]) { v.set(...toWorld(...p)).project(camera); const x = (v.x + 1) * W / 2, y = (1 - v.y) * H / 2; r[0] = Math.min(r[0], x); r[1] = Math.max(r[1], x); r[2] = Math.min(r[2], y); r[3] = Math.max(r[3], y); } return { r, free: covered(W, H) }; } };
+  // The view always turns around a point on the property, and the camera stays above the ground
+  const keep = () => { const c = ref.current; if (!c) return; const t = c.target, [x0, , z0] = toWorld(PLOT.x0, PLOT.y0, 0), [x1, , z1] = toWorld(PLOT.x1, PLOT.y1, 0); const x = Math.min(x1, Math.max(x0, t.x)) - t.x, y = Math.min(45, Math.max(0, t.y)) - t.y, z = Math.min(z1, Math.max(z0, t.z)) - t.z; if (x || y || z) { t.x += x; t.y += y; t.z += z; camera.position.x += x; camera.position.y += y; camera.position.z += z; } if (camera.position.y < 3) camera.position.y = 3; };
+  return <OrbitControls ref={ref} makeDefault enableDamping dampingFactor={0.08} minDistance={35} maxDistance={narrow ? 470 : 300} maxPolarAngle={Math.PI / 2 - 0.02} onChange={keep} />;
 }
 
-const tagsFor = (view) => { const f = view === 'whole' ? 'terrace' : view, z = LEVEL[f] + (f === 'terrace' ? 4 : 3); return LABELS[f].map((e) => ({ ...e, id: `${f}-${e.name}`, at: [...e.at, z] })); };
+const tagsFor = (view) => { const f = view === 'whole' ? 'terrace' : view, z = f === 'roof' ? LEVEL.terrace + 14 : LEVEL[f] + (f === 'terrace' ? 4 : 3); return LABELS[f].map((e) => ({ ...e, id: `${f}-${e.name}`, at: [...e.at, z] })); };
 function TagMover({ view, layer }) {
   const tags = useMemo(() => tagsFor(view).map((t) => ({ id: t.id, p: new THREE.Vector3(...toWorld(...t.at)) })), [view]), v = useMemo(() => new THREE.Vector3(), []), down = useMemo(() => new THREE.Vector3(0, -1, 0), []);
   useFrame(({ camera, size }) => {
     const show = camera.getWorldDirection(v).angleTo(down) < Math.PI / 18;
-    for (const { id, p } of tags) { const el = layer.current?.querySelector(`[data-id="${id}"]`); if (!el) continue; v.copy(p).project(camera); el.style.visibility = show && v.z < 1 ? 'visible' : 'hidden'; el.style.transform = `translate(-50%, -50%) translate(${((v.x + 1) / 2) * size.width}px, ${((1 - v.y) / 2) * size.height}px)`; }
+    const on = [];
+    for (const { id, p } of tags) { const el = layer.current?.querySelector(`[data-id="${id}"]`); if (!el) continue; v.copy(p).project(camera); el.style.visibility = show && v.z < 1 ? 'visible' : 'hidden'; if (show) on.push({ el, x: ((v.x + 1) / 2) * size.width, y: ((1 - v.y) / 2) * size.height, w: el.offsetWidth / 2 + 1.5, h: el.offsetHeight / 2 + 1.5 }); }
+    // Labels that would touch are pushed apart, the short way
+    for (let k = 0; k < 40; k++) { for (const a of on) if (a.x > -20 && a.x < size.width + 20) a.x = Math.min(size.width - a.w - 2, Math.max(a.w + 2, a.x)); for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) { const a = on[i], b = on[j], ox = a.w + b.w - Math.abs(a.x - b.x), oy = a.h + b.h - Math.abs(a.y - b.y); if (ox <= 0 || oy <= 0) continue; if (oy <= ox) { const s = (a.y <= b.y ? oy : -oy) / 2; a.y -= s; b.y += s; } else { const s = (a.x <= b.x ? ox : -ox) / 2; a.x -= s; b.x += s; } } }
+    for (const { el, x, y } of on) el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
   });
   return null;
 }
 
 const SKY = {
   side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
-  uniforms: { gain: { value: 1 } },
+  uniforms: { gain: { value: 1 }, eve: { value: 0 } },
   vertexShader: 'varying vec3 d; void main(){ d = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p; }',
-  fragmentShader: `varying vec3 d; uniform float gain;
+  fragmentShader: `varying vec3 d; uniform float gain; uniform float eve;
     float h(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
     float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
     float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++){ s += a * n(p); p = p * 2.03 + 7.1; a *= 0.5; } return s; }
     void main(){ vec3 v = normalize(d); float u = max(v.y, 0.0);
-      vec3 c = mix(vec3(0.86, 0.89, 0.93), vec3(0.36, 0.55, 0.80), pow(u, 0.55));
+      vec3 c = mix(vec3(0.74, 0.84, 0.93), vec3(0.13, 0.33, 0.72), pow(u, 0.5));
       float k = smoothstep(0.50, 0.78, fbm(v.xz / (u + 0.16) * 1.1)) * smoothstep(0.02, 0.22, u);
       c = mix(c, vec3(0.98), k * 0.75);
-      c = mix(c, vec3(0.74, 0.69, 0.64), smoothstep(0.0, -0.03, v.y));
+      float w = 0.5 - 0.5 * v.x; // the sun sets behind the house, in the west
+      vec3 e = mix(mix(vec3(0.16, 0.13, 0.20), vec3(0.72, 0.27, 0.11), w * w), vec3(0.012, 0.022, 0.075), pow(u, 0.42)); e = mix(e, mix(vec3(0.05, 0.05, 0.10), vec3(0.62, 0.20, 0.14), w * w), k * 0.45 * (1.0 - u));
+      e += step(0.9985, h(floor(v.xz / (v.y + 0.35) * 260.0))) * smoothstep(0.25, 0.6, u) * 0.5; c = mix(c, e, eve);
+      c = mix(c, mix(vec3(0.42, 0.44, 0.36), vec3(0.02, 0.025, 0.04), eve), smoothstep(0.0, -0.03, v.y));
       gl_FragColor = vec4(c * gain, 1.0); 
       #include <colorspace_fragment>
     }`,
 };
-// Sun, sky, ground and reflections. Walk Mode uses the stronger sun that the baked light was made with
-function Surroundings({ walking, sky, onReflections }) {
-  const { gl, scene, invalidate } = useThree(), sun = useRef(null), dome = useRef(null);
-  const ground = useMemo(() => { const t = earth(); return t; }, []);
-  const mat = useMemo(() => new THREE.ShaderMaterial(SKY), []);
+// Tight shadow box: the light sees the whole property and nothing more
+const SUN = new THREE.Vector3(90, 95, -75);
+const SHADOW = (() => {
+  const c = new THREE.OrthographicCamera(); c.position.copy(SUN); c.lookAt(0, 0, 0); c.updateMatrixWorld(); const b = new THREE.Box3(), [x0, , z0] = toWorld(PLOT.x0, PLOT.y0, 0), [x1, , z1] = toWorld(PLOT.x1 + 2, PLOT.y1, 0), v = new THREE.Vector3(), add = (x, y, z) => b.expandByPoint(c.worldToLocal(v.set(x, y, z)));
+  for (const x of [x0, x1]) for (const z of [z0, z1]) for (const y of [0, 20]) add(x, y, z); for (const x of [-28, 34]) for (const z of [-17, 16]) add(x, 49, z); return b;
+})();
+// Sun, sky and reflections. Walk Mode uses the stronger sun that the baked light was made with
+const LIGHT = {
+  day: { sun: 1.6, tint: '#fff1dc', sky: '#ffffff', earth: '#e6dace', hemi: 2.5, fog: '#dfe9f3' }, walk: { sun: 3.3, tint: new THREE.Color(1, 0.924, 0.818), sky: '#ffffff', earth: '#e6dace', hemi: 2.2, fog: '#dfe9f3' },
+  evening: { sun: 0.22, tint: '#9fb4ff', sky: '#a3aed4', earth: '#66564f', hemi: 0.72, fog: '#4d4456' },
+};
+function Surroundings({ walking, evening, sky, onReflections }) {
+  const { gl, scene, invalidate } = useThree(), dome = useRef(null), mat = useMemo(() => new THREE.ShaderMaterial(SKY), []);
   useEffect(() => {
-    const s = new THREE.Scene(), m = new THREE.ShaderMaterial({ ...SKY, uniforms: { gain: { value: 1.25 } } }); s.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), m));
-    const p = new THREE.PMREMGenerator(gl), r = p.fromScene(s, 0.01); onReflections(r.texture); p.dispose(); invalidate();
-  }, []);
+    const s = new THREE.Scene(), m = new THREE.ShaderMaterial({ ...SKY, uniforms: { gain: { value: evening ? 0.8 : 1.25 }, eve: { value: evening ? 1 : 0 } } }), g = new THREE.SphereGeometry(50, 32, 16); s.add(new THREE.Mesh(g, m));
+    const p = new THREE.PMREMGenerator(gl), r = p.fromScene(s, 0.01); onReflections(r.texture); p.dispose(); g.dispose(); m.dispose(); invalidate(); return () => r.dispose();
+  }, [evening]);
+  const S = LIGHT[evening ? 'evening' : walking ? 'walk' : 'day'];
   useEffect(() => {
-    shared.uBake.value = walking ? 1 : 0;
-    scene.background = walking ? null : new THREE.Color('#dcdcee');
-    scene.fog = walking ? new THREE.Fog('#d3cdc8', 260, 1000) : new THREE.Fog('#dcdcee', 420, 1100);
+    shared.uBake.value = walking || evening ? 1 : 0; shared.uEve.value = mat.uniforms.eve.value = evening ? 1 : 0;
+    scene.background = null; scene.fog = new THREE.Fog(S.fog, 380, 3600); if (!walking) gl.toneMappingExposure = evening ? 1.9 : 0.92;
     gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = true; invalidate();
-  }, [walking]);
+  }, [walking, evening]);
   useFrame(({ camera }) => { if (dome.current) dome.current.position.copy(camera.position); });
-  const S = walking ? { i: 3.3, c: new THREE.Color(1, 0.924, 0.818) } : { i: 1.35, c: new THREE.Color('#fff1dc') };
   return (
     <>
-      <hemisphereLight args={['#ffffff', '#e6dace', 2.6]} intensity={walking ? 2.2 : 2.6} />
-      <directionalLight ref={sun} position={[90, 95, -75]} intensity={S.i} color={S.c} castShadow shadow-mapSize={sky.shadow} shadow-bias={-4e-4} shadow-normalBias={0.05}
-        shadow-camera-left={-55} shadow-camera-right={55} shadow-camera-top={55} shadow-camera-bottom={-55} shadow-camera-near={20} shadow-camera-far={280} />
-      <mesh rotation-x={-Math.PI / 2} receiveShadow><circleGeometry args={[700, 64]} /><meshStandardMaterial color={walking ? '#c9bdb4' : '#c9bdb4'} map={ground.map} normalMap={ground.normalMap} roughness={1} envMapIntensity={0} /></mesh>
-      <mesh ref={dome} visible={walking} frustumCulled={false} renderOrder={-1} material={mat}><sphereGeometry args={[1500, 32, 16]} /></mesh>
+      <hemisphereLight color={S.sky} groundColor={S.earth} intensity={S.hemi} />
+      <directionalLight position={SUN} intensity={S.sun} color={S.tint} castShadow shadow-mapSize={sky.shadow} shadow-bias={-4e-4} shadow-normalBias={0.05}
+        shadow-camera-left={SHADOW.min.x - 1} shadow-camera-right={SHADOW.max.x + 1} shadow-camera-top={SHADOW.max.y + 1} shadow-camera-bottom={SHADOW.min.y - 1} shadow-camera-near={-SHADOW.max.z - 20} shadow-camera-far={-SHADOW.min.z + 5} />
+      <mesh ref={dome} frustumCulled={false} renderOrder={-1} material={mat}><sphereGeometry args={[1400, 32, 16]} /></mesh>
     </>
   );
 }
 function Ready({ onReady }) { const n = useRef(0), inv = useThree((s) => s.invalidate); useFrame(({ gl }) => { if (n.current < 4) { n.current++; gl.shadowMap.needsUpdate = true; inv(); if (n.current === 3) onReady(); } }); return null; }
 function PartWatcher({ view }) { const { gl, invalidate } = useThree(); useEffect(() => { gl.shadowMap.needsUpdate = true; invalidate(); }, [view]); return null; }
 
-function Notes({ onClose }) {
-  return (
-    <aside className="panel glass" aria-label="What is not final">
-      <header className="flex items-center justify-between gap-3"><h2 className="text-lg font-semibold">What is not final</h2><button className="icon" onClick={onClose} aria-label="Close"><X size={18} /></button></header>
-      <h3>Waiting for confirmation</h3>
-      <ul>{openPoints.map((e) => <li key={e.title}><b>{e.title}</b><br />{e.text}</li>)}</ul>
-      <h3>Estimates, not architect-approved</h3>
-      <dl>{estimates.map(([a, b]) => <div key={a}><dt>{a}</dt><dd>{b}</dd></div>)}</dl>
-    </aside>
-  );
-}
 class Guard extends Component {
   state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? <div className="grid h-full place-items-center p-8 text-center"><p className="max-w-sm">The 3D view could not start on this device. Turn on hardware acceleration in the browser settings, or open this page in an up-to-date Chrome or Edge.</p></div> : this.props.children; }
+  static getDerivedStateFromError(e) { return { failed: true, network: /could not load/i.test(e?.message) }; }
+  componentDidCatch() { this.props.onFail?.(); }
+  render() { return this.state.failed ? <div className="grid h-full place-items-center p-8 text-center">{this.state.network ? <p className="max-w-sm">The house could not be downloaded. Check your internet connection and try again.<br /><button className="retry" onClick={() => location.reload()}>Try again</button></p> : <p className="max-w-sm">The 3D view could not start on this device. Turn on hardware acceleration in the browser settings, or open this page in an up-to-date Chrome, Edge or Safari.</p>}</div> : this.props.children; }
 }
 
 function App() {
-  const [view, setView] = useState('whole'), [angle, setAngle] = useState('approved'), [cam, setCam] = useState(FLOOR_SHOTS.whole), [move, setMove] = useState(0), [notes, setNotes] = useState(false), [ready, setReady] = useState(false);
-  const [reflections, setReflections] = useState(null), [walking, setWalking] = useState(false), [hud, setHud] = useState({ floor: '', room: 'Outside', door: null, note: '' });
-  const layer = useRef(null), control = useRef({ active: false, locked: false }), world = useMemo(() => createWorld(solids, LEVEL), []);
-  const device = useMemo(() => { const small = window.matchMedia('(hover: none) and (pointer: coarse)').matches; return { shadow: small ? [2048, 2048] : [4096, 4096], dpr: small ? [1, 1.5] : [1, 2] }; }, []);
+  const [view, setView] = useState('whole'), [angle, setAngle] = useState('approved'), [cam, setCam] = useState(FLOOR_SHOTS.whole), [move, setMove] = useState(0), [ready, setReady] = useState(false);
+  const [reflections, setReflections] = useState(null), [walking, setWalking] = useState(false), [evening, setEvening] = useState(false), [hud, setHud] = useState({ floor: '', room: 'Outside', door: null, note: '' });
+  const layer = useRef(null), control = useRef({ active: false, locked: false }), world = useMemo(() => createWorld(solids.concat(site.blockers), LEVEL, GATES), []);
+  const device = useMemo(() => { const small = window.matchMedia('(pointer: coarse)').matches; return { shadow: small ? [2048, 2048] : [4096, 4096], dpr: small ? [1, 1.5] : [1, 2], small }; }, []);
+  const phone = useMedia(PHONE), touch = useMedia('(pointer: coarse)');
+  useEffect(() => { const stop = (e) => e.preventDefault(), on = ['gesturestart', 'gesturechange']; for (const n of on) document.addEventListener(n, stop, { passive: false }); return () => { for (const n of on) document.removeEventListener(n, stop); }; }, []); // iPhone: pinching zooms the house, not the page
   const go = (e) => { setCam(e); setMove((n) => n + 1); };
-  const pickFloor = (f) => { setView(f); if (angle === 'top') go(ANGLES.top.shot); else { setAngle(f === 'whole' ? 'approved' : null); go(FLOOR_SHOTS[f]); } };
-  const pickAngle = (a) => { setAngle(a); go(ANGLES[a].shot); };
-  const enter = () => { setNotes(false); setView('whole'); setWalking(true); };
+  const pickFloor = (f) => { setView(f); if (angle === 'top') go(topOf(f)); else { setAngle(f === 'whole' ? 'approved' : null); go(FLOOR_SHOTS[f]); } };
+  const pickAngle = (a) => { setAngle(a); go(a === 'top' ? topOf(view) : ANGLES[a].shot); };
+  const enter = () => { setView('whole'); setWalking(true); };
   const leave = () => { setWalking(false); setView('whole'); setAngle('approved'); setCam(FLOOR_SHOTS.whole); };
   return (
-    <main className={walking ? 'stage walking' : 'stage'}>
-      <Guard>
+    <main className={['stage', walking && 'walking', evening && 'evening'].filter(Boolean).join(' ')}>
+      <Guard onFail={() => setReady(true)}>
         <Canvas shadows="percentage" frameloop={walking ? 'always' : 'demand'} gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.92, powerPreference: 'high-performance' }} dpr={device.dpr}
-          camera={{ fov: 13.5, near: 5, far: 1500, position: [200, 22, -147] }} aria-label="3D model of the house">
-          <Surroundings walking={walking} sky={device} onReflections={setReflections} />
-          <Suspense fallback={null}><House view={view} world={world} maxAniso={8} reflections={reflections} /><Ready onReady={() => setReady(true)} /></Suspense>
+          camera={{ fov: 13.5, near: 5, far: 5000, position: [200, 22, -147] }} aria-label="3D model of the house">
+          <Surroundings walking={walking} evening={evening} sky={device} onReflections={setReflections} />
+          <Suspense fallback={null}><House view={view} world={world} maxAniso={8} reflections={reflections} /><Landscape walking={walking} evening={evening} world={world} small={device.small} /><Ready onReady={() => setReady(true)} /></Suspense>
           <PartWatcher view={view} />
           {walking ? <Walker world={world} control={control} onHud={setHud} /> : <><TagMover view={view} layer={layer} /><OrbitCamera shot={cam} move={move} /></>}
         </Canvas>
       </Guard>
       {!ready && <p className="loading" role="status">Loading the house…</p>}
-      {walking ? <WalkUI hud={hud} control={control} onExit={leave} /> : <>
+      {walking ? <WalkUI hud={hud} control={control} onExit={leave} evening={evening} onEvening={() => setEvening((v) => !v)} /> : <>
         <div className="labels" ref={layer}>{tagsFor(view).map((t) => <div key={t.id} data-id={t.id} className={`tag ${t.note ? 'tag-open' : ''}`}><b>{t.name}</b>{t.size && <span>{t.size}</span>}{t.note && <em>{t.note}</em>}</div>)}</div>
-        <header className="title"><h1>My home</h1><p>Draft model. Drag to rotate, scroll or pinch to zoom.</p>{(angle === 'south' || angle === 'rear') && <p>The south and rear sides are not final.</p>}</header>
-        <button className="info glass" onClick={() => setNotes((n) => !n)} aria-expanded={notes}><Info size={18} /> What is not final</button>
-        {notes && <Notes onClose={() => setNotes(false)} />}
+        <header className="title"><h1>My home</h1><p>{touch ? 'Draft model. Drag to turn, pinch to zoom.' : 'Draft model. Drag to rotate, scroll or pinch to zoom.'}</p>{angle === 'rear' && <p>The rear side is not final.</p>}</header>
+        <button className="info glass time" onClick={() => setEvening((v) => !v)} aria-pressed={evening} aria-label={evening ? 'Daylight' : 'Evening lights'}>{evening ? <Sun size={phone ? 21 : 18} /> : <Moon size={phone ? 21 : 18} />}<span>{evening ? 'Daylight' : 'Evening lights'}</span></button>
         <nav className="dock">
           <div className="first">
             <button className="enter" onClick={enter}><Footprints size={19} /> Walk inside</button>
-            <div className="row glass" role="group" aria-label="Floor">{FLOORS.map(([k, n]) => <button key={k} aria-pressed={view === k} onClick={() => pickFloor(k)}>{n}</button>)}</div>
+            <div className="row glass" role="group" aria-label="Floor">{FLOORS.map(([k, n, short]) => <button key={k} aria-label={n} aria-pressed={view === k} onClick={() => pickFloor(k)}>{phone ? short : n}</button>)}</div>
           </div>
-          <div className="row glass" role="group" aria-label="Camera angle">{Object.keys(ANGLES).map((k) => <button key={k} aria-pressed={angle === k} onClick={() => pickAngle(k)}>{ANGLES[k].label}</button>)}</div>
+          <div className="row glass" role="group" aria-label="Camera angle">{Object.keys(ANGLES).map((k) => <button key={k} aria-label={ANGLES[k].label} aria-pressed={angle === k} onClick={() => pickAngle(k)}>{phone ? ANGLES[k].short : ANGLES[k].label}</button>)}</div>
         </nav>
       </>}
     </main>

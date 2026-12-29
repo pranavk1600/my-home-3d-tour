@@ -22,3 +22,10 @@ kbd{display:inline-block;min-width:26px;padding:1px 7px;margin-right:7px;border-
 .back{margin-top:10px;color:var(--accent)}
 @media (width<=700px){.keys{font-size:13px;line-height:2}.place{top:14px;left:16px}}
 @media (height<=560px){.sheet{padding:16px 20px 12px}.sheet h3{margin-top:12px}}
+.info.time[aria-pressed=true]{background:#2b2723;color:#fff}
+.title{text-shadow:0 0 2px #fff,0 0 10px #ffffffd9,0 0 22px #ffffffb3}
+.evening .title{color:#fff;text-shadow:0 1px 3px #000a,0 0 16px #0008}
+.title{isolation:isolate}
+.title::before{content:"";position:absolute;inset:-60px -90px -50px -60px;z-index:-1;background:radial-gradient(closest-side,#ffffffb8,#fff0)}
+.title p{color:var(--ink);font-weight:500}
+.evening .title::before{background:radial-gradient(closest-side,#0006,#0000)}.evening .title p{color:#fff}

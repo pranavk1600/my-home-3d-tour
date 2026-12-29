@@ -5,6 +5,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { LEVEL, toWorld } from './house.js';
 import { BODY, canClose, createPlayer, doorInReach, groundAt, placeOf, step, toggleDoor } from './physics.js';
 import { daylight } from './model.jsx';
+import { ThumbPad } from './touch.jsx';
 
 export const STARTS = [
   { name: 'Main entrance', at: [69, 6.5, 0], yaw: Math.PI / 2 },
@@ -16,12 +17,14 @@ const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const KEYS = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', ShiftLeft: 'fast', ShiftRight: 'fast' };
 
 export function Walker({ world, control, onHud }) {
-  const { camera, gl } = useThree();
+  const { camera, gl } = useThree(), aspect = useThree((q) => q.size.width / q.size.height);
   const s = useRef(null);
   if (!s.current) s.current = { p: createPlayer(...STARTS[0].at), yaw: STARTS[0].yaw, pitch: 0.02, eye: null, stride: 0, keys: {}, hud: '', exposure: null };
+  // Upright phones get a taller lens, so doorways and furniture still fit across the narrow screen
+  useEffect(() => { camera.clearViewOffset(); camera.fov = aspect >= 1.2 ? 68 : Math.min(84, Math.max(68, 2 * THREE.MathUtils.radToDeg(Math.atan(0.62 / aspect)))); camera.updateProjectionMatrix(); }, [aspect]);
   useEffect(() => {
     const st = s.current, el = gl.domElement;
-    camera.fov = 68; camera.near = 0.12; camera.far = 2600; camera.rotation.order = 'YXZ'; camera.updateProjectionMatrix();
+    camera.near = 0.12; camera.far = 2600; camera.rotation.order = 'YXZ'; camera.updateProjectionMatrix();
     const active = () => control.current.active;
     const turn = (dx, dy, k) => { st.yaw -= dx * k; st.pitch = Math.max(-1.45, Math.min(1.45, st.pitch - dy * k)); };
     const use = () => {
@@ -36,14 +39,14 @@ export function Walker({ world, control, onHud }) {
       if (e.code === 'Escape' && !document.pointerLockElement) control.current.pause();
     };
     const up = (e) => { if (KEYS[e.code]) st.keys[KEYS[e.code]] = false; };
-    const clear = () => { st.keys = {}; };
+    const clear = () => { st.keys = {}; control.current.stick = null; };
     const move = (e) => { if (active() && document.pointerLockElement === el) turn(Math.max(-180, Math.min(180, e.movementX)), Math.max(-180, Math.min(180, e.movementY)), 0.0022); };
     let drag = null;
     const pd = (e) => { if (!active()) return; if (document.pointerLockElement === el) { use(); return; } drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0 }; el.setPointerCapture?.(e.pointerId); };
     const pm = (e) => { if (!drag || drag.id !== e.pointerId) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.far += Math.abs(dx) + Math.abs(dy); turn(-dx, -dy, 0.0045); };
-    const pu = (e) => { if (drag?.id === e.pointerId) { if (drag.far < 5) use(); drag = null; } };
+    const pu = (e) => { if (drag?.id === e.pointerId) { if (drag.far < 5 && e.type === 'pointerup') use(); drag = null; } };
     control.current.goTo = (i) => { const a = STARTS[i]; st.p = createPlayer(...a.at); st.p.z = groundAt(world, a.at[0], a.at[1], a.at[2]); st.yaw = a.yaw; st.pitch = 0; st.eye = null; st.exposure = null; };
-    control.current.clear = clear;
+    control.current.clear = clear; control.current.use = () => { if (active()) use(); };
     if (import.meta.env.VITE_TEST) window.__walk = { st, world, toggleDoor };
     const on = [[window, 'keydown', down], [window, 'keyup', up], [window, 'blur', clear], [document, 'mousemove', move], [el, 'pointerdown', pd], [el, 'pointermove', pm], [el, 'pointerup', pu], [el, 'pointercancel', pu]];
     for (const [t, n, f] of on) t.addEventListener(n, f);
@@ -53,7 +56,9 @@ export function Walker({ world, control, onHud }) {
     const st = s.current, p = st.p, k = control.current.active ? st.keys : {}, dt = Math.min(delta, 0.05);
     const f = (k.f ? 1 : 0) - (k.b ? 1 : 0), r = (k.r ? 1 : 0) - (k.l ? 1 : 0), n = Math.hypot(f, r) || 1, a = Math.sin(st.yaw), b = Math.cos(st.yaw);
     const ox = p.x, oy = p.y;
-    step(world, p, [(-a * f + b * r) / n, (-b * f - a * r) / n], k.fast ? BODY.fast : BODY.walk, dt);
+    const pad = control.current.active && !f && !r ? control.current.stick : null;
+    if (pad) { const m = Math.hypot(pad.x, pad.y), q = Math.min(1, m / 0.75) / (m || 1); step(world, p, [(-a * pad.y + b * pad.x) * q, (-b * pad.y - a * pad.x) * q], BODY.walk + (BODY.fast - BODY.walk) * 0.8 * Math.max(0, (m - 0.75) / 0.25), dt); }
+    else step(world, p, [(-a * f + b * r) / n, (-b * f - a * r) / n], k.fast ? BODY.fast : BODY.walk, dt);
     const gone = Math.hypot(p.x - ox, p.y - oy); st.stride += gone;
     // stairs and steps are climbed smoothly
     st.eye = st.eye === null ? p.z : st.eye + (p.z - st.eye) * (1 - Math.exp(-dt * 12));
@@ -72,10 +77,10 @@ export function Walker({ world, control, onHud }) {
   return null;
 }
 
-export function WalkUI({ hud, control, onExit }) {
+export function WalkUI({ hud, control, onExit, evening, onEvening }) {
   const [state, setState] = useState('intro'); // intro, walking, paused
   const [drag, setDrag] = useState(false), first = useRef(null), note = useRef(''), [shown, setShown] = useState('');
-  const touch = useRef(window.matchMedia('(hover: none) and (pointer: coarse)').matches).current;
+  const touch = useRef(window.matchMedia('(pointer: coarse)').matches).current;
   useEffect(() => { if (hud.note && hud.note !== note.current) { note.current = hud.note; setShown(hud.note); const t = setTimeout(() => { setShown(''); note.current = ''; }, 5500); return () => clearTimeout(t); } }, [hud.note]);
   const pause = () => { control.current.active = false; control.current.clear?.(); setState((v) => (v === 'walking' ? 'paused' : v)); };
   control.current.pause = pause;
@@ -97,17 +102,20 @@ export function WalkUI({ hud, control, onExit }) {
       <div className="place" aria-live="polite"><b>{hud.room || 'Outside'}</b>{hud.floor && <span>{hud.floor}</span>}</div>
       {state === 'walking' && <>
         {!drag && <i className="dot" aria-hidden="true" />}
-        {hud.door && <p className="prompt glass">{hud.door.blocked ? `Step clear to close: ${hud.door.name.toLowerCase()}` : <><kbd>{touch ? 'Tap' : 'E'}</kbd>{hud.door.open ? 'Close' : 'Open'} {hud.door.name.toLowerCase()}</>}{hud.door.provisional && <em>Outside steps provisional</em>}</p>}
+        {hud.door && touch && <button className="use" disabled={hud.door.blocked} onClick={() => control.current.use?.()}>{hud.door.blocked ? 'Step clear to close' : hud.door.open ? 'Close' : 'Open'}<b>{hud.door.name}</b></button>}
+        {touch && <><ThumbPad control={control} /><p className="tip" aria-hidden="true">Push the pad to walk. Drag anywhere else to look.</p></>}
+        {hud.door && !touch && <p className="prompt glass">{hud.door.blocked ? `Step clear to close: ${hud.door.name.toLowerCase()}` : <><kbd>E</kbd>{hud.door.open ? 'Close' : 'Open'} {hud.door.name.toLowerCase()}</>}{hud.door.provisional && <em>Outside steps provisional</em>}</p>}
         {shown && <p className="notice glass" role="status">{shown}</p>}
         {!touch && <p className="keys"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>walk</span><span>{drag ? 'Drag to look' : 'Mouse to look'}</span><span><kbd>Shift</kbd>faster</span><span><kbd>E</kbd>doors</span><span><kbd>Esc</kbd>pause</span></p>}
         {drag && <button className="glass leave" onClick={pause}>Pause</button>}
       </>}
       {state !== 'walking' && <div className="veil"><section className="sheet" role="dialog" aria-label="Walk Mode">
         <h2>{state === 'intro' ? 'Walk through the house' : 'Paused'}</h2>
-        {touch ? <p>Walking needs a keyboard for now. Phone controls come in the next step. You can still look around from each starting point.</p> : <p>Move with W, A, S and D and look with the mouse. Hold Shift to walk faster. Press E, or click, to open a door.</p>}
-        <button ref={first} className="go" onClick={() => start()}>{state !== 'intro' ? 'Continue' : touch ? 'Look around' : 'Start walking'}</button>
+        {touch ? <p>Push the round pad with your left thumb to walk, further to go faster. Drag anywhere else to look around. A button appears when a door or gate is close.</p> : <p>Move with W, A, S and D and look with the mouse. Hold Shift to walk faster. Press E, or click, to open a door.</p>}
+        <button ref={first} className="go" onClick={() => start()}>{state !== 'intro' ? 'Continue' : 'Start walking'}</button>
         <h3>Start from</h3>
         <div className="starts">{STARTS.map((q, i) => <button key={q.name} onClick={() => start(i)}>{q.name}</button>)}</div>
+        <button className="back" aria-pressed={evening} onClick={onEvening}>{evening ? 'Switch to daylight' : 'Switch to evening lights'}</button>
         <button className="back" onClick={onExit}>Back to exterior view</button>
       </section></div>}
     </>

@@ -9,6 +9,8 @@ Requires Node.js 22 or newer.
 
 - `src/house.js` holds all house measurements, in feet, and builds every wall, opening, stair and finish.
 - `src/physics.js` is movement, collision and doors. `src/walk.jsx` is Walk Mode. `src/main.jsx` is the page and exterior view.
+- `src/site.js` is the plan of the property: compound wall, gates, paving, planting and lights. `src/plants.js` builds the plants and `src/landscape.jsx` draws it all, with the street, trees and hills beyond. None of it touches the house or its baked light, so it can change without running the baker.
+- `src/framing.js` holds the camera shots and fits each one to the screen. `src/responsive.css` holds the desktop, tablet and phone layouts, and `src/touch.jsx` is the thumb pad for walking. `test-responsive.mjs` checks that every view fits on every screen size.
 - `bake/` makes the indoor daylight. Run it again after changing walls, windows or doors (needs gcc, Python, numpy and Pillow):
 
       node bake/export.mjs

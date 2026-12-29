@@ -1,0 +1,52 @@
+/* Layout for each device. Desktop: 1024px and up. Tablet: 768 to 1023px. Phone: up to 767px, or any screen lying on its side */
+html,body{position:fixed;inset:0;width:100%;overflow:hidden;overscroll-behavior:none;-webkit-text-size-adjust:100%}
+.stage{height:100dvh;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.stage canvas{touch-action:none}
+button{touch-action:manipulation}
+.sheet,.veil{overscroll-behavior:contain;touch-action:pan-y}
+.dock{bottom:0;padding-bottom:max(18px,env(safe-area-inset-bottom))}
+
+/* Thumb pad and door button: any touch screen */
+.pad{position:absolute;left:calc(22px + env(safe-area-inset-left));bottom:calc(26px + env(safe-area-inset-bottom));width:128px;height:128px;border-radius:50%;display:grid;place-items:center;touch-action:none;background:#1f1d1b52;border:2px solid #ffffff8c;box-shadow:0 4px 18px #0003}
+.pad i{width:58px;height:58px;border-radius:50%;background:#fffffff0;box-shadow:0 3px 12px #0006;pointer-events:none}
+.use{position:absolute;right:calc(20px + env(safe-area-inset-right));bottom:calc(44px + env(safe-area-inset-bottom));min-width:112px;max-width:min(230px,calc(100vw - 196px));min-height:64px;padding:10px 18px;border-radius:18px;background:var(--accent);color:#fff;font-size:15px;line-height:1.25;font-weight:500;box-shadow:0 6px 22px #0005}
+.use b{display:block;font-size:16px;font-weight:600}.use:active{background:#8d4b29}.use:disabled{background:#4a4541;opacity:.92}
+.tip{position:absolute;left:16px;right:16px;bottom:calc(176px + env(safe-area-inset-bottom));margin:auto;width:fit-content;padding:9px 16px;border-radius:12px;background:#1f1d1bd1;color:#fff;font-size:15px;font-weight:500;text-align:center;pointer-events:none;animation:tip 6.5s forwards}
+@keyframes tip{0%,82%{opacity:1}to{opacity:0;visibility:hidden}}
+.leave{right:calc(20px + env(safe-area-inset-right));top:calc(20px + env(safe-area-inset-top))}
+@media (pointer:coarse){.leave{min-height:48px}.notice{bottom:auto;top:84px}.row button{min-height:48px}}
+
+/* Tablet */
+@media (min-width:768px) and (max-width:1023px) and (min-height:501px){
+  .title h1{font-size:38px}.title p{max-width:300px}
+  .row button{padding:0 17px}
+}
+
+/* Phone */
+@media (max-width:767px),(max-height:500px){
+  .title{top:calc(12px + env(safe-area-inset-top));left:calc(16px + env(safe-area-inset-left));right:124px}
+  .title h1{font-size:26px}.title p{max-width:none;margin-top:3px;font-size:13px}
+  .info{top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:48px;min-height:48px;padding:0;justify-content:center}
+  .info span{display:none}
+  .dock{gap:7px;padding:0 max(10px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+  .dock,.first{align-items:stretch}.first{flex-direction:column;flex-wrap:nowrap;gap:7px}
+  .enter{justify-content:center;min-height:50px}
+  .row{overflow:visible;gap:2px;padding:3px}
+  .row button{flex:1 1 0;min-width:0;min-height:46px;padding:0 2px;font-size:clamp(12.5px,3.7vw,15px)}
+  .place{top:calc(14px + env(safe-area-inset-top));left:calc(16px + env(safe-area-inset-left));right:110px}
+  .leave{right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top))}
+  .sheet{padding:22px 20px 14px}.sheet h2{font-size:25px}.sheet p{margin:8px 0 14px}.sheet h3{margin:14px 0 7px}.sheet button{min-height:48px}
+  .tag{max-width:104px;padding:3px 6px;font-size:11.5px}
+}
+/* Phone on its side: controls move to the right, the house keeps the full height */
+@media (max-height:500px) and (orientation:landscape){
+  .title p{display:none}
+  .tag em{display:none}
+  .tag{max-width:92px;padding:1px 5px;font-size:10.5px;line-height:1.2}
+  .dock{left:auto;right:0;bottom:0;width:min(348px,46vw)}
+  .row button{font-size:13px}
+  .info,.info.time{min-height:46px}
+  .veil{padding:10px}.sheet{width:min(620px,100%);padding:14px 20px 10px}.sheet p{font-size:15px;margin:4px 0 10px}.sheet h3{margin:8px 0 5px}.starts{grid-template-columns:repeat(4,1fr)}.sheet .starts button{font-size:13.5px}.back{margin-top:4px}
+  .pad{width:116px;height:116px;bottom:calc(16px + env(safe-area-inset-bottom))}.use{bottom:calc(26px + env(safe-area-inset-bottom))}.tip{bottom:auto;top:62px}
+}
+.retry{margin-top:14px;min-height:48px;padding:0 24px;border-radius:12px;background:var(--accent);color:#fff;font-weight:600}

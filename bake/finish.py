@@ -3,7 +3,7 @@ import numpy as np, json, sys
 DRAFT='draft' in sys.argv  # first pass: only prepares the gather cache
 from PIL import Image
 W=2048; raw=np.fromfile('bake/out.bin',np.float32).reshape(-1,W,4); H=raw.shape[0]
-sc=np.fromfile('bake/scene.bin',np.float32); nb,nc=int(sc[0]),int(sc[1]); ch=sc[4+nb*10:].reshape(nc,16)
+sc=np.fromfile('bake/scene.bin',np.float32); nb,nc=int(sc[0]),int(sc[1]); ch=sc[4+nb*10:4+nb*10+nc*16].reshape(nc,16)
 out=np.zeros((H,W,3),np.float32); hidden=[]
 def blur(a,m,s):
     # edge-aware smoothing inside one patch
@@ -36,6 +36,8 @@ MAX=4.0; s=out.sum(2); L=np.clip(s/3/MAX,0,1)**(1/3); L12=np.round(L*4095).astyp
 U=np.where(s>1e-6,out[...,0]/np.maximum(s,1e-6),1/3); V=np.where(s>1e-6,out[...,2]/np.maximum(s,1e-6),1/3)
 Hp=H; full=np.stack([L12>>4,np.clip(U*510-42,0,255).round(),np.clip(V*510-42,0,255).round()],2).astype(np.uint8)
 Image.fromarray(full).save('src/light.png',optimize=True); Image.fromarray(((L12&15)*16).astype(np.uint8)).save('src/light-fine.png',optimize=True)
+# furniture light: one pixel per vertex, cube root of red, green and blue
+v=np.fromfile('bake/vertices.bin',np.float32).reshape(-1,3); m=v.mean(1,keepdims=True); v=m+(v-m)*.55; VW=512; vh=-(-len(v)//VW); px=np.zeros((vh*VW,3),np.uint8); px[:len(v)]=np.round(np.clip(v/MAX,0,1)**(1/3)*255); Image.fromarray(px.reshape(vh,VW,3)).save('src/light-furniture.png',optimize=True)
 pr=np.array(open('bake/probes.txt').read().split(),float)
 json.dump({'height':Hp,'max':MAX,'hidden':hidden,'probes':[round(v,3) for v in pr]},open('src/light.json','w'),separators=(',',':'))
 print('hidden faces',len(hidden),'of',nc); import os; print(os.path.getsize('src/light.png')//1024, os.path.getsize('src/light-fine.png')//1024,'KB')
