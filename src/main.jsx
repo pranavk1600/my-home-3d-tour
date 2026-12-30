@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import gsap from 'gsap';
-import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
@@ -11,6 +11,8 @@ import { House, shared, solids } from './model.jsx';
 import { Walker, WalkUI } from './walk.jsx';
 import { Landscape, site } from './landscape.jsx';
 import { GATES, PLOT } from './site.js';
+import { createGovernor, Q } from './quality.js';
+import { screenLike } from './mirrors.jsx';
 import { ANGLES, FLOOR_SHOTS, frame, SUBJECT, topOf } from './framing.js';
 import './base.css';
 import './walk.css';
@@ -128,7 +130,44 @@ function Surroundings({ walking, evening, sky, onReflections }) {
     </>
   );
 }
-function Ready({ onReady }) { const n = useRef(0), inv = useThree((s) => s.invalidate); useFrame(({ gl }) => { if (n.current < 4) { n.current++; gl.shadowMap.needsUpdate = true; inv(); if (n.current === 3) onReady(); } }); return null; }
+// Gets everything ready while "Loading" is still up: shaders are built side by side, pictures and shapes are sent to the graphics chip
+// in small portions. Otherwise each of them would stop the view for a moment when it first comes into sight
+const pause = () => new Promise((r) => setTimeout(r)), limit = (ms) => new Promise((r) => setTimeout(r, ms));
+function Ready({ house, onReady }) {
+  const { gl, scene, camera, invalidate } = useThree();
+  useEffect(() => {
+    let live = true;
+    // Back from another app, or after the phone took the graphics memory away: draw again, since nothing else asks for it
+    const again = () => { gl.shadowMap.needsUpdate = true; invalidate(); }, back = () => { if (!document.hidden) invalidate(); };
+    gl.domElement.addEventListener('webglcontextrestored', again); document.addEventListener('visibilitychange', back);
+    (async () => {
+      const root = house.current;
+      try {
+        await Promise.race([gl.compileAsync(scene, camera), limit(20000)]);
+        const pictures = new Set(); root.traverse((o) => { if (o.material) for (const v of Object.values(o.material)) if (v?.isTexture && !v.isRenderTargetTexture) pictures.add(v); });
+        let t = performance.now(); for (const p of pictures) { if (!live) return; gl.initTexture(p); if (performance.now() - t > 12) { await pause(); t = performance.now(); } }
+        if (!live) return;
+        // Draw every object once, seen or not, into a tiny picture
+        const was = []; root.visible = true; root.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+        const tiny = screenLike(16, 16), before = gl.getRenderTarget(); gl.shadowMap.needsUpdate = true;
+        try { gl.setRenderTarget(tiny); gl.render(scene, camera); } finally { gl.setRenderTarget(before); for (const [o, v, f] of was) { o.visible = v; o.frustumCulled = f; } tiny.dispose(); }
+      } catch (e) { console.warn('Warm-up skipped', e); }
+      if (!live) return;
+      root.visible = true; gl.shadowMap.needsUpdate = true; invalidate(); requestAnimationFrame(() => requestAnimationFrame(onReady));
+    })();
+    return () => { live = false; gl.domElement.removeEventListener('webglcontextrestored', again); document.removeEventListener('visibilitychange', back); };
+  }, []);
+  return null;
+}
+// Phones: lowers the pixel ratio when frames take too long, and raises it again when there is time to spare.
+// A new ratio costs one slow frame, so a sharper picture waits until the view is at rest
+function Governor() {
+  const judge = useMemo(() => createGovernor(Q), []), setDpr = useThree((s) => s.setDpr), last = useRef(0), later = useRef(0);
+  const set = (v) => { later.current = 0; Q.dpr = v; setDpr(v); };
+  useFrame((_, delta) => { last.current = performance.now(); const v = judge(delta); if (v) v < Q.dpr ? set(v) : (later.current = v); }, -3);
+  useEffect(() => { const t = setInterval(() => { if (later.current && performance.now() - last.current > 200) set(later.current); }, 150); return () => clearInterval(t); }, []);
+  return null;
+}
 function PartWatcher({ view }) { const { gl, invalidate } = useThree(); useEffect(() => { gl.shadowMap.needsUpdate = true; invalidate(); }, [view]); return null; }
 
 class Guard extends Component {
@@ -140,9 +179,9 @@ class Guard extends Component {
 
 function App() {
   const [view, setView] = useState('whole'), [angle, setAngle] = useState('approved'), [cam, setCam] = useState(FLOOR_SHOTS.whole), [move, setMove] = useState(0), [ready, setReady] = useState(false);
-  const [reflections, setReflections] = useState(null), [walking, setWalking] = useState(false), [evening, setEvening] = useState(false), [hud, setHud] = useState({ floor: '', room: 'Outside', door: null, note: '' });
+  const [reflections, setReflections] = useState(null), [walking, setWalking] = useState(false), [evening, setEvening] = useState(false);
   const layer = useRef(null), control = useRef({ active: false, locked: false }), world = useMemo(() => createWorld(solids.concat(site.blockers), LEVEL, GATES), []);
-  const device = useMemo(() => { const small = window.matchMedia('(pointer: coarse)').matches; return { shadow: small ? [2048, 2048] : [4096, 4096], dpr: small ? [1, 1.5] : [1, 2], small }; }, []);
+  const house = useRef(null), sky = useMemo(() => ({ shadow: [Q.shadow, Q.shadow] }), []), done = useCallback(() => setReady(true), []);
   const phone = useMedia(PHONE), touch = useMedia('(pointer: coarse)');
   useEffect(() => { const stop = (e) => e.preventDefault(), on = ['gesturestart', 'gesturechange']; for (const n of on) document.addEventListener(n, stop, { passive: false }); return () => { for (const n of on) document.removeEventListener(n, stop); }; }, []); // iPhone: pinching zooms the house, not the page
   const go = (e) => { setCam(e); setMove((n) => n + 1); };
@@ -153,16 +192,17 @@ function App() {
   return (
     <main className={['stage', walking && 'walking', evening && 'evening'].filter(Boolean).join(' ')}>
       <Guard onFail={() => setReady(true)}>
-        <Canvas shadows="percentage" frameloop={walking ? 'always' : 'demand'} gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.92, powerPreference: 'high-performance' }} dpr={device.dpr}
+        <Canvas shadows="percentage" frameloop="demand" gl={{ toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 0.92, powerPreference: 'high-performance' }} dpr={Q.adapt ? Q.dpr : [1, 2]}
           camera={{ fov: 13.5, near: 5, far: 5000, position: [200, 22, -147] }} aria-label="3D model of the house">
-          <Surroundings walking={walking} evening={evening} sky={device} onReflections={setReflections} />
-          <Suspense fallback={null}><House view={view} world={world} maxAniso={8} reflections={reflections} /><Landscape walking={walking} evening={evening} world={world} small={device.small} /><Ready onReady={() => setReady(true)} /></Suspense>
+          <Surroundings walking={walking} evening={evening} sky={sky} onReflections={setReflections} />
+          <Suspense fallback={null}><group ref={house} visible={false}><House view={view} world={world} maxAniso={Q.aniso} reflections={reflections} /><Landscape walking={walking} evening={evening} world={world} small={Q.small} /></group>{reflections && <Ready house={house} onReady={done} />}</Suspense>
+          {Q.adapt && ready && <Governor />}
           <PartWatcher view={view} />
-          {walking ? <Walker world={world} control={control} onHud={setHud} /> : <><TagMover view={view} layer={layer} /><OrbitCamera shot={cam} move={move} /></>}
+          {walking ? <Walker world={world} control={control} /> : <><TagMover view={view} layer={layer} /><OrbitCamera shot={cam} move={move} /></>}
         </Canvas>
       </Guard>
       {!ready && <p className="loading" role="status">Loading the house…</p>}
-      {walking ? <WalkUI hud={hud} control={control} onExit={leave} evening={evening} onEvening={() => setEvening((v) => !v)} /> : <>
+      {walking ? <WalkUI control={control} onExit={leave} evening={evening} onEvening={() => setEvening((v) => !v)} /> : <>
         <div className="labels" ref={layer}>{tagsFor(view).map((t) => <div key={t.id} data-id={t.id} className={`tag ${t.note ? 'tag-open' : ''}`}><b>{t.name}</b>{t.size && <span>{t.size}</span>}{t.note && <em>{t.note}</em>}</div>)}</div>
         <header className="title"><h1>My home</h1><p>{touch ? 'Draft model. Drag to turn, pinch to zoom.' : 'Draft model. Drag to rotate, scroll or pinch to zoom.'}</p>{angle === 'rear' && <p>The rear side is not final.</p>}</header>
         <button className="info glass time" onClick={() => setEvening((v) => !v)} aria-pressed={evening} aria-label={evening ? 'Daylight' : 'Evening lights'}>{evening ? <Sun size={phone ? 21 : 18} /> : <Moon size={phone ? 21 : 18} />}<span>{evening ? 'Daylight' : 'Evening lights'}</span></button>

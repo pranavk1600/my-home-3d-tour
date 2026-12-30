@@ -1,14 +1,15 @@
 // Draws the house: static surfaces, movable doors, and the baked daylight on both.
 import * as THREE from 'three';
-import { useEffect, useMemo, useRef } from 'react';
-import { useFrame, useLoader, useThree } from '@react-three/fiber';
-import { Reflector } from 'three/addons/objects/Reflector.js';
+import { memo, useMemo, useRef } from 'react';
+import { useFrame, useLoader } from '@react-three/fiber';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildSolids, LEVEL, toWorld } from './house.js';
 import { buildInterior, FINISH } from './interior.js';
 import { layout, facesOf, ATLAS } from './layout.js';
 import { DOORS } from './physics.js';
 import { EVENING_LAMPS } from './site.js';
+import { Mirrors } from './mirrors.jsx';
+import { Q } from './quality.js';
 import * as T from './textures.js';
 import lightUrl from './light.png';
 import fineUrl from './light-fine.png';
@@ -22,7 +23,7 @@ const { charts } = layout(solids);
 export const shared = { uBake: { value: 0 }, uLift: { value: 0.07 }, uEve: { value: 0 }, uLamps: { value: EVENING_LAMPS.map(([x, y, z, d]) => new THREE.Vector4(...toWorld(x, y, z), d)) } };
 // Evening lamps are worked out inside every material. Real light objects would make the page rebuild all of them at each switch
 export const LAMP_CODE = `uniform float uEve; uniform vec4 uLamps[ ${EVENING_LAMPS.length} ];
-vec3 lampLight( vec3 p, vec3 n ) { float s = 0.0; if ( uEve > 0.0 ) for ( int i = 0; i < ${EVENING_LAMPS.length}; i ++ ) { vec3 l = ( viewMatrix * vec4( uLamps[ i ].xyz, 1.0 ) ).xyz - p; float d = length( l ), k = clamp( 1.0 - pow( d / uLamps[ i ].w, 4.0 ), 0.0, 1.0 ); s += max( dot( n, l / d ), 0.0 ) * k * k / max( d * d, 1.0 ); } return s * uEve * 75.0 * vec3( 1.0, 0.479, 0.162 ); }
+vec3 lampLight( vec3 p, vec3 n ) { float s = 0.0; if ( uEve > 0.0 ) { p = p * mat3( viewMatrix ) + cameraPosition; n = n * mat3( viewMatrix ); for ( int i = 0; i < ${EVENING_LAMPS.length}; i ++ ) { vec3 l = uLamps[ i ].xyz - p; float d = length( l ), k = clamp( 1.0 - pow( d / uLamps[ i ].w, 4.0 ), 0.0, 1.0 ); s += max( dot( n, l / d ), 0.0 ) * k * k / max( d * d, 1.0 ); } } return s * uEve * 75.0 * vec3( 1.0, 0.479, 0.162 ); }
 `;
 // Evening: open surfaces turn dim and blue, sheltered ones keep a warm lamp glow. The daylight picture does not change
 const DUSK = 'float bl = dot( baked, vec3( 0.3333 ) ); float open = smoothstep( 0.95, 1.95, bl ); baked = mix( baked, mix( vec3( bl ), baked, 0.3 + 0.7 * open ) * 0.4 / ( bl + 0.35 ) * mix( vec3( 1.5, 0.98, 0.56 ), vec3( 0.42, 0.52, 0.82 ), open ), uEve );';
@@ -62,10 +63,13 @@ function litByVertex(m) {
 }
 // Each interior texture is drawn once and shared by every material that uses it
 const painted = {};
-const paint = (name, ...args) => (painted[name + JSON.stringify(args)] ??= T[name](...args));
+export const paint = (name, ...args) => (painted[name + JSON.stringify(args)] ??= T[name](...args));
+// Budget phones leave out the sheen of cloth and the lacquer coat: they cost the most to draw and show the least
+const EXTRA = ['specularIntensity', 'sheen', 'sheenRoughness', 'sheenColor', 'clearcoat', 'clearcoatRoughness'];
+const physical = (o) => (Q.rich ? new THREE.MeshPhysicalMaterial(o) : new THREE.MeshStandardMaterial(Object.fromEntries(Object.entries(o).filter(([k]) => !EXTRA.includes(k)))));
 // Interior finishes. light joins each one to its baked light
 function finishes(light) {
-  const c = (k) => '#' + FINISH[k], std = (o) => light(new THREE.MeshPhysicalMaterial({ roughness: 1, envMapIntensity: 0, shadowSide: THREE.DoubleSide, ...o })), n = (k) => new THREE.Vector2(k, k);
+  const c = (k) => '#' + FINISH[k], std = (o) => light(physical({ roughness: 1, envMapIntensity: 0, shadowSide: THREE.DoubleSide, ...o })), n = (k) => new THREE.Vector2(k, k);
   const cloth = paint('weave', 1.2, 64), rough = paint('weave', 1.6, 40, 3), timber = paint('walnut'), pale = paint('marble'), warm = paint('marble', [221, 205, 180], [186, 160, 124], 5), fine = paint('speckle', 3, 6, 0.3, 1);
   const fabric = (k, t = cloth) => std({ color: c(k), ...t, normalScale: n(0.55), specularIntensity: 0.25, sheen: 0.35, sheenRoughness: 0.6, sheenColor: '#fff2dd' });
   const lacquer = (k) => std({ color: c(k), ...fine, roughness: 0.42, specularIntensity: 0.5, envMapIntensity: 0.35, normalScale: n(0.1) });
@@ -86,11 +90,11 @@ function finishes(light) {
   };
 }
 function materials(map, aniso) {
-  const plain = T.plaster(0.6), fine = T.speckle(3, 15, 0.45, 0.62), boards = T.speckle(5, 12, 0.6, 0.8);
+  const plain = paint('plaster', 0.6), fine = paint('speckle', 3, 15, 0.45, 0.62), boards = paint('speckle', 5, 12, 0.6, 0.8);
   const std = (o) => litBy(map, new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0, shadowSide: THREE.DoubleSide, ...o }));
   const wall = (color, k = 0.22) => std({ color, ...plain, normalScale: new THREE.Vector2(k, k) });
   // Outside doors: light walnut leaves in dark frames. Little surface sheen, so it stays brown when the view brightens indoors
-  const satin = (color, grain = T.grain()) => litBy(map, new THREE.MeshPhysicalMaterial({ color, ...grain, roughness: 0.9, specularIntensity: 0.12, envMapIntensity: 0, shadowSide: THREE.DoubleSide, normalScale: new THREE.Vector2(0.25, 0.25) }));
+  const satin = (color, grain = paint('grain')) => litBy(map, physical({ color, ...grain, roughness: 0.9, specularIntensity: 0.12, envMapIntensity: 0, shadowSide: THREE.DoubleSide, normalScale: new THREE.Vector2(0.25, 0.25) }));
   const walnut = paint('walnut');
   const set = {
     interior: wall('#f1ede6'), ceiling: wall('#f6f4ef', 0.12), greige: wall('#cdc6bf', 0.6), white: wall('#f3efea', 0.4), provisional: wall('#b9babd', 0.6), blue: wall('#b4bdd6', 0.4),
@@ -104,7 +108,7 @@ function materials(map, aniso) {
     cladding: std({ ...T.cladding(), roughness: 0.75, normalScale: new THREE.Vector2(0.7, 0.7) }),
     brick: std({ ...T.brick(), roughness: 0.95 }),
     wood: std({ ...T.wood(), roughness: 0.55, envMapIntensity: 0.35, normalScale: new THREE.Vector2(0.6, 0.6) }),
-    door: std({ color: '#b0673f', ...T.grain(), envMapIntensity: 0.4, normalScale: new THREE.Vector2(0.6, 0.6) }),
+    door: std({ color: '#b0673f', ...paint('grain'), envMapIntensity: 0.4, normalScale: new THREE.Vector2(0.6, 0.6) }),
     walnut: satin('#ffffff', walnut), walnutPanel: satin('#d2c6be', walnut), chocolateTrim: satin('#4a2513'),
     metal: std({ color: '#3c3e40', roughness: 0.42, metalness: 0.55, envMapIntensity: 0.8 }),
     frame: std({ color: '#fbfaf7', roughness: 0.35, envMapIntensity: 0.4 }),
@@ -112,7 +116,7 @@ function materials(map, aniso) {
     tint: std({ color: '#5d727b', roughness: 0.08, metalness: 0.35, envMapIntensity: 1.1 }),
   };
   const south = (o, k) => shaded(map, new THREE.MeshStandardMaterial({ roughness: 0.92, envMapIntensity: 0, shadowSide: THREE.DoubleSide, ...o, normalScale: new THREE.Vector2(k, k) }));
-  Object.assign(set, { southWhite: south({ color: '#f6f4f0', ...plain }, 0.35), southGrey: south({ color: '#cbcac9', ...plain }, 0.5), southCharcoal: south({ color: '#6b6d70', ...plain }, 0.45), blueGrey: south({ color: '#9ba7bc', ...plain }, 0.3), teak: south({ ...T.boards(), roughness: 0.75 }, 0.6) });
+  Object.assign(set, { southWhite: south({ color: '#f6f4f0', ...plain }, 0.35), southGrey: south({ color: '#cbcac9', ...plain }, 0.5), southCharcoal: south({ color: '#6b6d70', ...plain }, 0.45), blueGrey: south({ color: '#9ba7bc', ...plain }, 0.3), teak: south({ ...paint('boards'), roughness: 0.75 }, 0.6) });
   const house = { ...set }; Object.assign(set, finishes((m) => litBy(map, m)), house); set.stair = std({ ...T.marble([214, 205, 191], [170, 152, 130], 5), envMapIntensity: 0.4, normalScale: new THREE.Vector2(0.1, 0.1) });
   for (const m of Object.values(set)) for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = aniso;
   return set;
@@ -185,21 +189,6 @@ function furnish(image) {
   for (const p of interior.pieces) { const n = p.geometry.attributes.position.count, a = new Float32Array(n * 3); for (let i = 0; i < n * 3; i++) a[i] = (d[(at + Math.floor(i / 3)) * 4 + (i % 3)] / 255) ** 3 * light.max; at += n; p.geometry.setAttribute('aBaked', new THREE.BufferAttribute(a, 3)); }
   return interior.pieces;
 }
-// Real reflections, for the closest mirror in view only: each one draws the room a second time
-function Mirrors() {
-  const { camera } = useThree(), group = useMemo(() => {
-    const g = new THREE.Group();
-    for (const m of interior.mirrors) { const r = new Reflector(m.circle ? new THREE.CircleGeometry(m.w / 2, 48) : new THREE.PlaneGeometry(m.w, m.h), { textureWidth: 768, textureHeight: 768, clipBias: 0.002 }); r.material.fragmentShader = r.material.fragmentShader.replace('blendOverlay( base.rgb, color )', 'base.rgb * 0.92'); /* plain glass: the stock tint clips bright rooms */ r.position.set(...m.at); r.rotation.y = m.turn; r.visible = false; r.userData.out = new THREE.Vector3(Math.sin(m.turn), 0, Math.cos(m.turn)); g.add(r); }
-    return g;
-  }, []), v = useMemo(() => new THREE.Vector3(), []), look = useMemo(() => new THREE.Vector3(), []);
-  useFrame(() => {
-    let best = null, near = 15; camera.getWorldDirection(look);
-    if (shared.uBake.value === 1) for (const r of group.children) { v.copy(r.position).sub(camera.position); const d = v.length(); if (d < near && Math.abs(v.y) < 5 && v.dot(r.userData.out) < 0 && (d < 3 || v.dot(look) / d > 0.45)) { near = d; best = r; } }
-    for (const r of group.children) r.visible = r === best;
-  });
-  useEffect(() => () => { for (const r of group.children) { r.dispose(); r.geometry.dispose(); } }, [group]);
-  return <primitive object={group} />;
-}
 const PARTS = {
   roof: ['base', 'ground', 'firstSlab', 'first', 'terraceSlab', 'terrace', 'roof'],
   whole: ['base', 'ground', 'firstSlab', 'first', 'terraceSlab', 'terrace', 'roof'], ground: ['base', 'ground'], first: ['base', 'ground', 'firstSlab', 'first'],
@@ -212,7 +201,7 @@ class PatientLoader extends THREE.ImageLoader {
     return attempt(0);
   }
 }
-export function House({ view, world, maxAniso, reflections }) {
+export const House = memo(function House({ view, world, maxAniso, reflections }) {
   const [coarse, fine, vertices] = useLoader(PatientLoader, [lightUrl, fineUrl, furnitureUrl]);
   const furniture = useMemo(() => furnish(vertices), [vertices]), soft = useMemo(() => finishes(litByVertex), []);
   const map = useMemo(() => unpack(coarse, fine), [coarse, fine]);
@@ -220,26 +209,28 @@ export function House({ view, world, maxAniso, reflections }) {
   useMemo(() => { for (const m of Object.values(mats)) if (m.envMapIntensity > 0) { m.envMap = reflections; m.needsUpdate = true; } }, [mats, reflections]);
   useMemo(() => { for (const m of Object.values(soft)) { for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) m[k].anisotropy = maxAniso; if (m.envMapIntensity > 0) { m.envMap = reflections; m.needsUpdate = true; } } }, [soft, reflections, maxAniso]);
   const pieces = useMemo(assemble, []), leaves = useRef({});
+  // Doors turn before anything is drawn (-1). Phones redraw the shadows once, when the door has stopped
   useFrame(({ gl }) => {
+    const moved = () => { if (Q.liveShadows || world.doors.every((d) => d.openness === d.target)) gl.shadowMap.needsUpdate = true; };
     for (const d of world.doors) {
       const k = `${d.id}-${d.leaf}`;
       if (d.slide) {
         const q = d.openness, s = q * q * (3 - 2 * q), [x, , z] = toWorld(d.hinge[0] + d.slide[0] * s, d.hinge[1] + d.slide[1] * s, 0);
-        for (const m of leaves.current[k] ?? []) if (m && (m.position.x !== x || m.position.z !== z)) { m.position.set(x, 0, z); gl.shadowMap.needsUpdate = true; }
+        for (const m of leaves.current[k] ?? []) if (m && (m.position.x !== x || m.position.z !== z)) { m.position.set(x, 0, z); moved(); }
         continue;
       }
       const a = Math.atan2(d.closed[1] * d.open[0] - d.closed[0] * d.open[1], d.closed[0] * d.open[0] + d.closed[1] * d.open[1]);
       const e = d.openness, turn = a * (e * e * (3 - 2 * e));
-      for (const m of leaves.current[k] ?? []) if (m && m.rotation.y !== turn) { m.rotation.y = turn; gl.shadowMap.needsUpdate = true; }
+      for (const m of leaves.current[k] ?? []) if (m && m.rotation.y !== turn) { m.rotation.y = turn; moved(); }
     }
-  });
+  }, -1);
   leaves.current = {};
   const lit = (m) => m !== 'glass' && m !== 'led' && m !== 'shade';
   return <>{pieces.map((p) => (
-    <mesh key={p.key} ref={p.door ? (m) => { if (m) (leaves.current[p.door] ??= []).push(m); } : undefined} geometry={p.geometry} material={mats[p.material]} position={p.pivot}
+    <mesh key={p.key} name={p.key} ref={p.door ? (m) => { if (m) (leaves.current[p.door] ??= []).push(m); } : undefined} geometry={p.geometry} material={mats[p.material]} position={p.pivot}
       visible={PARTS[view].includes(p.part)} castShadow={lit(p.material)} receiveShadow={p.material !== 'glass'} dispose={null} />
-  ))}{furniture.map((p) => <mesh key={'f' + p.key} geometry={p.geometry} material={soft[p.material]} visible={PARTS[view].includes(p.part)} castShadow={lit(p.material)} receiveShadow={lit(p.material)} dispose={null} />)}<Mirrors /></>;
-}
+  ))}{furniture.map((p) => <mesh key={'f' + p.key} name={'f' + p.key} geometry={p.geometry} material={soft[p.material]} visible={PARTS[view].includes(p.part)} castShadow={lit(p.material)} receiveShadow={lit(p.material)} dispose={null} />)}<Mirrors list={interior.mirrors} shared={shared} world={world} /></>;
+});
 // Average daylight around a point, used to adjust the view the way an eye does
 export const daylight = (p) => (shared.uEve.value ? dusk(probe(p)) * 1.35 : probe(p));
 function probe(p) {

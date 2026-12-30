@@ -31,9 +31,9 @@ export const DOORS = [
   { id: 'terrace', leaf: 0, name: 'Terrace door', hinge: [35.25, 1], closed: [0, 1], open: [1, 0], length: 3.2, base: 'terrace', height: 7.25 },
 ];
 
-const CELL = 4;
-// gates: extra doors outside the house, standing on the ground
-export function createWorld(solids, level, gates = []) {
+const CELL = 4, SORTED = new WeakMap(); // solids sorted into cells, kept for each list of solids
+function sortInto(solids) {
+  if (SORTED.has(solids)) return SORTED.get(solids);
   const all = solids.filter((s) => (s.type === 'box' && !s.door && !s.decor) || s.type === 'blocker');
   const cells = new Map();
   for (const b of all)
@@ -42,6 +42,12 @@ export function createWorld(solids, level, gates = []) {
         const k = i * 1000 + j;
         cells.has(k) ? cells.get(k).push(b) : cells.set(k, [b]);
       }
+  SORTED.set(solids, cells);
+  return cells;
+}
+// gates: extra doors outside the house, standing on the ground
+export function createWorld(solids, level, gates = []) {
+  const cells = sortInto(solids);
   const doors = DOORS.concat(gates).map((d) => ({ ...d, z0: level[d.base] ?? 0, z1: (level[d.base] ?? 0) + d.height, openness: 0, target: 0 }));
   const t = 0.12;
   const leafBox = (d, dir) => {
@@ -51,12 +57,15 @@ export function createWorld(solids, level, gates = []) {
   for (const d of doors) { d.closedBox = leafBox(d, d.closed); d.openBox = d.slide ? { ...d.closedBox, x0: d.closedBox.x0 + d.slide[0], x1: d.closedBox.x1 + d.slide[0], y0: d.closedBox.y0 + d.slide[1], y1: d.closedBox.y1 + d.slide[1] } : leafBox(d, d.open); }
   return { cells, doors };
 }
+// One list, filled again by every call: this runs many times a frame, and new lists would make phones stop to clear memory
+const NEAR = [], NONE = [];
 // Solids near a point. Part-open doors do not push: they are solid when closed and when fully open.
 function near(w, x, y) {
-  const list = w.cells.get(Math.floor(x / CELL) * 1000 + Math.floor(y / CELL)) ?? [];
-  const extra = [];
-  for (const d of w.doors) if (d.openness < 0.25) extra.push(d.closedBox); else if (d.openness > 0.95) extra.push(d.openBox);
-  return extra.length ? list.concat(extra) : list;
+  const list = w.cells.get(Math.floor(x / CELL) * 1000 + Math.floor(y / CELL)) ?? NONE;
+  NEAR.length = 0;
+  for (let i = 0; i < list.length; i++) NEAR.push(list[i]);
+  for (const d of w.doors) if (d.openness < 0.25) NEAR.push(d.closedBox); else if (d.openness > 0.95) NEAR.push(d.openBox);
+  return NEAR;
 }
 const gap2 = (b, x, y) => {
   const dx = Math.max(b.x0 - x, 0, x - b.x1), dy = Math.max(b.y0 - y, 0, y - b.y1);

@@ -1,11 +1,12 @@
 // Draws the property around the house and the country beyond it. The plan is in site.js, the plants in plants.js.
 import * as THREE from 'three';
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { toWorld } from './house.js';
 import { buildNeighbourhood, buildSite, GATES, PLOT } from './site.js';
-import { LAMP_CODE, shared } from './model.jsx';
+import { LAMP_CODE, paint, shared } from './model.jsx';
+import { Q as LEVEL_OF } from './quality.js';
 import * as P from './plants.js';
 import * as T from './textures.js';
 
@@ -32,13 +33,13 @@ function leafy(o, fade = false) {
   return m;
 }
 function makeMaterials(aniso) {
-  const lawn = T.lawn(), wood = T.boards(), leaf = T.leaves(), stone = T.splitStone(), plain = T.plaster(0.8), bloom = T.blossom();
+  const lawn = T.lawn(), wood = paint('boards'), leaf = T.leaves(), stone = T.splitStone(), plain = paint('plaster', 0.8), bloom = T.blossom();
   const m = {
     lawn: std({ ...lawn, vertexColors: true, normalScale: v2(0.8) }), terrain: std({ map: T.earth().map, vertexColors: true }), pavers: std({ ...T.pavers(), normalScale: v2(0.8) }), flags: std({ ...T.flags(), normalScale: v2(0.7) }), pebbles: std({ ...T.pebbles() }),
     band: std({ color: '#6b6865', ...T.speckle(3, 26, 0.8, 0.8) }), kerb: std({ color: '#b9b3a9', ...T.speckle(3, 22, 0.8, 0.8) }), asphalt: std({ ...T.asphalt() }), paint: std({ color: '#e8e6df' }),
     wallWhite: std({ color: '#f1eee8', ...plain, normalScale: v2(0.4) }), wallDark: std({ color: '#4c4d50', ...plain, normalScale: v2(0.4) }), wallStone: std({ ...stone }), wood: std({ ...wood, color: '#e9d2bd', roughness: 0.7, normalScale: v2(0.6) }),
     metal: std({ color: '#36383b', roughness: 0.45, metalness: 0.4 }), steel: std({ color: '#c4c7ca', roughness: 0.3, metalness: 0.5 }), gold: std({ color: '#b08a4a', roughness: 0.4, metalness: 0.4 }),
-    bark: std({ color: '#7d6a58', ...T.grain(), normalScale: v2(1) }), leaf: leafy({ map: leaf }), frond: leafy({ map: T.frond(), alphaTest: 0.36 }), far: leafy({ map: leaf, alphaTest: 0.36 }, true), bloom: leafy({ map: bloom, vertexColors: false }), tuft: leafy({ alphaTest: 0 }),
+    bark: std({ color: '#7d6a58', ...paint('grain'), normalScale: v2(1) }), leaf: leafy({ map: leaf }), frond: leafy({ map: T.frond(), alphaTest: 0.36 }), far: leafy({ map: leaf, alphaTest: 0.36 }, true), bloom: leafy({ map: bloom, vertexColors: false }), tuft: leafy({ alphaTest: 0 }),
     stone: std({ color: '#a39c92', ...T.speckle(2, 40, 1.4, 0.9) }), house: aside(std({ vertexColors: true }), 'houseFade'), hill: new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     bulb: new THREE.MeshStandardMaterial({ color: '#fff4e0', emissive: '#ffb765', emissiveIntensity: 0.25 }), pane: aside(new THREE.MeshStandardMaterial({ color: '#4d5a63', emissive: '#ffb563', emissiveIntensity: 0, roughness: 0.4 }), 'paneFade'),
   };
@@ -89,6 +90,9 @@ const LAMP = {
   spot: [mergeGeometries([bit(0.1, 0.3, 0.1, -0.3), bit(0.36, 0.3, 0.36)]), bit(0.26, 0.05, 0.26, 0.29)],
 }; LAMP.street = LAMP.wall;
 
+// Phones: plants are drawn in groups by area, so the ones behind the visitor or behind a wall can be left out
+const byArea = (items, area) => { if (!LEVEL_OF.cull) return [items]; const m = new Map(); for (const q of items) { const k = area(q); (m.get(k) ?? m.set(k, []).get(k)).push(q); } return [...m.values()]; };
+const quarter = (q) => (q.x < 5 ? 0 : q.x < 52 ? 1 : 2) + (q.y < 14.75 ? 0 : 3), sector = (q) => Math.floor(((Math.atan2(q.y - 14.75, q.x - 25) + Math.PI) / 6.2832) * 8) % 8;
 function build(mats, small) {
   const root = new THREE.Group(), night = new THREE.Group(), tufts = new THREE.Group(), add = (o, to = root) => (to.add(o), o), mesh = (g, m, cast, to) => { const q = new THREE.Mesh(g, m); q.castShadow = cast; q.receiveShadow = true; return add(q, to); };
   const { lawn, far } = ground(); mesh(lawn, mats.lawn, false); mesh(far, mats.terrain, false); const range = mesh(hills(), mats.hill, false); range.receiveShadow = false;
@@ -101,11 +105,11 @@ function build(mats, small) {
   const gates = GATES.map((g) => { const id = `${g.id}-${g.leaf}`, pivot = toWorld(g.hinge[0], g.hinge[1], 0), leaf = new THREE.Group(), by = new Map(); leaf.position.set(...pivot); for (const b of site.boxes) if (b.door === id) (by.get(b.material) ?? by.set(b.material, []).get(b.material)).push(boxGeometry(b, pivot)); for (const [k, q] of by) mesh(mergeGeometries(q), mats[k], true, leaf); add(leaf); return leaf; });
   // Plants
   const GREEN = { tree: ['#7d9a5a', '#8aa35f', '#748f56'], ashoka: ['#6f8f54', '#7a9a5a'], palm: ['#93ad66'], ornamental: ['#829f5e', '#8ca765'], shrub: ['#7f9f58', '#90ad62', '#728f54'], flower: ['#84a45c', '#93b066'] }, green = (k) => (q) => GREEN[k][Math.floor(q.turn * 10) % GREEN[k].length];
-  for (const [kind, items] of Object.entries(site.plants)) {
-    const s = P[kind](), tall = !['shrub', 'flower'].includes(kind); if (s.wood) add(instanced(s.wood, mats.bark, items, { cast: true, receive: true }));
+  for (const [kind, every] of Object.entries(site.plants)) {
+    const s = P[kind](), tall = !['shrub', 'flower'].includes(kind); for (const items of byArea(every, quarter)) { if (s.wood) add(instanced(s.wood, mats.bark, items, { cast: true, receive: true }));
     add(instanced(s.leaf ?? s.frond, s.leaf ? mats.leaf : mats.frond, items, { cast: kind !== 'flower', receive: !tall, colour: green(kind) }));
-    if (s.bloom) { const q = items.filter((e) => e.tint); add(instanced(s.bloom, mats.bloom, q, { receive: !tall, colour: (e) => e.tint })); }
-  }
+    if (s.bloom) { const q = items.filter((e) => e.tint); if (q.length) add(instanced(s.bloom, mats.bloom, q, { receive: !tall, colour: (e) => e.tint })); }
+  } }
   add(instanced(P.stone(), mats.stone, site.stones, { cast: true, receive: true, z: 0.1, colour: (q) => (q.turn > 3 ? '#ffffff' : '#d9d2c6') }));
   add(instanced(new THREE.BoxGeometry(1, 0.16, 1).translate(0, 0.02, 0), mats.kerb, site.slabs, { receive: true, scale: (q) => [q.w, 1, q.d] }));
   if (!small) { let s = 4001; const r = () => (s = (s * 16807) % 2147483647) / 2147483647, list = []; for (let i = 0; i < 26000; i++) { const x = PLOT.x0 + 0.8 + r() * 102.4, y = PLOT.y0 + 0.8 + r() * 84.4; if (site.free(x, y, 0.35)) list.push({ x, y, turn: r() * 6.283, size: 0.8 + r() * 0.8, shade: 0.8 + r() * 0.4 }); } add(instanced(P.tuft(), mats.tuft, list, { receive: true, colour: () => '#7fa548' }), tufts); add(tufts); }
@@ -116,21 +120,21 @@ function build(mats, small) {
   const fan = beam(T.fan(), '#ffb469', 0.34); for (const w of site.washes) { const q = new THREE.Mesh(new THREE.PlaneGeometry(w.w, w.h), fan); q.position.set(...toWorld(w.x, w.y, w.z)); q.rotation.y = { n: Math.PI, s: 0, w: -Math.PI / 2, e: Math.PI / 2 }[w.n]; add(q, night); }
   const halo = new THREE.BufferGeometry(), up = { bollard: 1.8, wall: 0, street: 0, cap: 0.5, spot: 0.3 }; halo.setAttribute('position', new THREE.Float32BufferAttribute(site.lamps.flatMap((l) => toWorld(l.x, l.y, l.z + up[l.kind])), 3)); add(new THREE.Points(halo, new THREE.PointsMaterial({ map: soft, color: '#ffbf7a', size: 4.6, opacity: 0.6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })), night); add(night);
   // Country beyond the wall
-  const n = buildNeighbourhood(small), GR = ['#7c9460', '#889d64', '#748a5c', '#979f68']; add(instanced(P.farTree(), mats.far, n.trees, { colour: (q) => GR[Math.floor(q.tone * 4)], z: -0.4 })); add(instanced(P.limb([0, 0, 0], [0, 7, 0], 0.6, 0.3, 5), farWood(mats), n.trees, { z: -0.4 }));
+  const n = buildNeighbourhood(small), GR = ['#7c9460', '#889d64', '#748a5c', '#979f68']; const crown = P.farTree(), trunk = P.limb([0, 0, 0], [0, 7, 0], 0.6, 0.3, 5), bark = farWood(mats); for (const q of byArea(n.trees, sector)) { add(instanced(crown, mats.far, q, { colour: (t) => GR[Math.floor(t.tone * 4)], z: -0.4 })); add(instanced(trunk, bark, q, { z: -0.4 })); }
   const TONE = ['#efe6d6', '#e8d3bd', '#dfe3e2', '#ecdcae', '#e7c9b8']; for (const k of [0, 1]) { const g = neighbour(k), q = n.houses.filter((h) => h.kind === k); add(instanced(g.body, mats.house, q, { colour: (h) => TONE[Math.floor(h.tone * 5)] })); add(instanced(g.panes, mats.pane, q)); }
-  root.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); }); for (const g of gates) g.matrixAutoUpdate = true;
+  let id = 0; root.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); if (o.isMesh || o.isPoints) o.name = 'site' + id++; }); for (const g of gates) g.matrixAutoUpdate = true;
   return { root, night, tufts, gates };
 }
 function farWood(mats) { const g = leafy({ color: '#7d6a58', alphaTest: 0, vertexColors: false }, true); g.customProgramCacheKey = () => 'woodFade'; return (mats.farWood = g); }
 
-export function Landscape({ walking, evening, world, small, aniso = 8 }) {
+export const Landscape = memo(function Landscape({ walking, evening, world, small, aniso = LEVEL_OF.aniso }) {
   const mats = useMemo(() => makeMaterials(aniso), []), { root, night, tufts, gates } = useMemo(() => build(mats, small), []), { gl, invalidate } = useThree(), seen = useRef([]);
   useEffect(() => { uFade.value = walking ? 0 : 1; night.visible = evening; tufts.visible = walking; mats.bulb.emissiveIntensity = evening ? 2.2 : 0.25; mats.pane.emissiveIntensity = evening ? 0.5 : 0; invalidate(); }, [walking, evening]);
   useFrame(() => {
     GATES.forEach((g, i) => {
       const e = world.doors.find((d) => d.id === g.id && d.leaf === g.leaf).openness; if (seen.current[i] === e) return; seen.current[i] = e;
-      const a = Math.atan2(g.closed[1] * g.open[0] - g.closed[0] * g.open[1], g.closed[0] * g.open[0] + g.closed[1] * g.open[1]); gates[i].rotation.y = a * (e * e * (3 - 2 * e)); gl.shadowMap.needsUpdate = true;
+      const a = Math.atan2(g.closed[1] * g.open[0] - g.closed[0] * g.open[1], g.closed[0] * g.open[0] + g.closed[1] * g.open[1]); gates[i].rotation.y = a * (e * e * (3 - 2 * e)); if (LEVEL_OF.liveShadows || world.doors.every((d) => d.openness === d.target)) gl.shadowMap.needsUpdate = true;
     });
-  });
+  }, -1);
   return <primitive object={root} dispose={null} />;
-}
+});

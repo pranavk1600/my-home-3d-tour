@@ -1,8 +1,8 @@
 // Surface textures, drawn in code so the page loads no outside images. One unit is one foot.
 import * as THREE from 'three';
+import { Q } from './quality.js';
 const rng = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-// Phones and small tablets get the largest textures at half size, to save memory and loading time
-const SMALL = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 1024;
+// Phones and tablets get smaller textures, to save memory and loading time
 // These run millions of times while the page loads, so they are written for speed
 const grid = (period, seed) => Float32Array.from({ length: period * period }, rng(seed));
 const fold = (i, n) => (i >= 0 && i < n ? i : ((i % n) + n) % n);
@@ -22,7 +22,7 @@ function wrap(canvas, fx, fy, colour) {
 const canvas = (n) => { const c = document.createElement('canvas'); c.width = c.height = n; return c; };
 // paint(u, v) returns [r, g, b, height, roughness]; colour in 0..255
 export function surface(size, fx, fy, relief, paint) {
-  const n = SMALL && size > 512 ? 512 : size; relief *= n / size;
+  const n = Math.min(size, Q.texture); relief *= n / size;
   const cc = canvas(n), nc = canvas(n), rc = canvas(n), X = cc.getContext('2d'), Y = nc.getContext('2d'), R = rc.getContext('2d');
   const a = X.createImageData(n, n), b = Y.createImageData(n, n), r = R.createImageData(n, n), h = new Float32Array(n * n);
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
