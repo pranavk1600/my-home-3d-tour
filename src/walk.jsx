@@ -7,7 +7,7 @@ import { BODY, blocked, canClose, createPlayer, doorInReach, groundAt, placeOf, 
 import { daylight } from './model.jsx';
 import { Q } from './quality.js';
 import { ThumbPad } from './touch.jsx';
-import { createCuller } from './visible.js';
+import { areaOf, createCuller } from './visible.js';
 
 export const STARTS = [
   { name: 'Main entrance', at: [69, 6.5, 0], yaw: Math.PI / 2 },
@@ -52,7 +52,7 @@ export function Walker({ world, control }) {
     control.current.kick = invalidate;
     control.current.goTo = (i) => { const a = STARTS[i]; st.p = createPlayer(...a.at); st.p.z = groundAt(world, a.at[0], a.at[1], a.at[2]); st.yaw = a.yaw; st.pitch = 0; st.eye = null; st.view = null; st.exposure = null; invalidate(); };
     control.current.clear = clear; control.current.use = () => { if (active()) use(); };
-    if (import.meta.env.VITE_TEST || import.meta.env.DEV) window.__walk = { st, world, toggleDoor, gl, camera, scene, kick: invalidate, culler, blocked, groundAt, placeOf, LEVEL };
+    if (import.meta.env.VITE_TEST || import.meta.env.DEV) window.__walk = { st, world, toggleDoor, gl, camera, scene, kick: invalidate, culler, blocked, groundAt, placeOf, areaOf, LEVEL };
     const on = [[window, 'keydown', down], [window, 'keyup', up], [window, 'blur', clear], [document, 'mousemove', move], [el, 'pointerdown', pd], [el, 'pointermove', pm], [el, 'pointerup', pu], [el, 'pointercancel', pu], [el, 'touchstart', still], [el, 'touchmove', still], [el, 'contextmenu', still]];
     for (const [t, n, f] of on) t.addEventListener(n, f, n.startsWith('touch') ? { passive: false } : undefined); invalidate();
     return () => { for (const [t, n, f] of on) t.removeEventListener(n, f); for (const d of world.doors) d.target = d.openness = 0; gl.toneMappingExposure = 0.92; culler?.restore(); invalidate(); };
@@ -79,7 +79,7 @@ export function Walker({ world, control }) {
     else if (p.edge && p.z < 5 && p.y < 13.2 && p.x < 13.4) note = 'The plan shows this opening, but no steps outside it.';
     const hud = { ...place, door: d ? { name: d.name, open: !!d.target, blocked: !!d.target && !canClose(world, d.id, p), provisional: !!d.provisional } : null, note };
     const key = JSON.stringify(hud); if (key !== st.hud) { st.hud = key; control.current.hud?.(hud); }
-    st.place = place.floor ? `${place.floor}/${place.room}` : '';
+    st.place = areaOf(place, p);
     // Keep drawing only while something still moves. A visitor standing still costs the phone nothing
     if (f || r || pad || Math.abs(bob) > 1e-4 || Math.hypot(p.vx, p.vy) > 0.01 || p.vz || Math.abs(p.z - st.eye) > 0.002 || Math.abs(want / st.exposure - 1) > 0.004 || Math.abs(st.yaw - view.yaw) + Math.abs(st.pitch - view.pitch) > 2e-4 || world.doors.some((q) => q.openness !== q.target)) invalidate();
   }, -2);

@@ -7,12 +7,13 @@ import { toWorld } from './house.js';
 import { buildNeighbourhood, buildSite, GATES, PLOT } from './site.js';
 import { LAMP_CODE, paint, shared } from './model.jsx';
 import { Q as LEVEL_OF } from './quality.js';
+import { lean } from './shaders.js';
 import * as P from './plants.js';
 import * as T from './textures.js';
 
 export const site = buildSite();
 const lamplit = (s) => { s.uniforms.uEve = shared.uEve; s.uniforms.uLamps = shared.uLamps; s.fragmentShader = LAMP_CODE + s.fragmentShader.replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\nirradiance += lampLight( geometryPosition, geometryNormal );'); };
-const std = (o) => { const m = new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0, ...o }); m.onBeforeCompile = lamplit; m.customProgramCacheKey = () => 'lamplit'; return m; };
+const std = (o) => { const m = new THREE.MeshStandardMaterial(lean({ roughness: 1, envMapIntensity: 0, ...o })); m.onBeforeCompile = lamplit; m.customProgramCacheKey = () => 'lamplit'; return m; };
 const v2 = (k) => new THREE.Vector2(k, k);
 // Leaves are lit by the crown's own normals, whichever side of a card is seen. fade: hides far trees between the orbit camera and the house
 const uFade = { value: 1 };
@@ -122,7 +123,7 @@ function build(mats, small) {
   // Country beyond the wall
   const n = buildNeighbourhood(small), GR = ['#7c9460', '#889d64', '#748a5c', '#979f68']; const crown = P.farTree(), trunk = P.limb([0, 0, 0], [0, 7, 0], 0.6, 0.3, 5), bark = farWood(mats); for (const q of byArea(n.trees, sector)) { add(instanced(crown, mats.far, q, { colour: (t) => GR[Math.floor(t.tone * 4)], z: -0.4 })); add(instanced(trunk, bark, q, { z: -0.4 })); }
   const TONE = ['#efe6d6', '#e8d3bd', '#dfe3e2', '#ecdcae', '#e7c9b8']; for (const k of [0, 1]) { const g = neighbour(k), q = n.houses.filter((h) => h.kind === k); add(instanced(g.body, mats.house, q, { colour: (h) => TONE[Math.floor(h.tone * 5)] })); add(instanced(g.panes, mats.pane, q)); }
-  let id = 0; root.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); if (o.isMesh || o.isPoints) o.name = 'site' + id++; }); for (const g of gates) g.matrixAutoUpdate = true;
+  let id = 0; root.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); if (o.isMesh || o.isPoints) { o.name = 'site' + id++; if (!o.material.transparent) o.renderOrder = 2; } }); for (const g of gates) g.matrixAutoUpdate = true;
   return { root, night, tufts, gates };
 }
 function farWood(mats) { const g = leafy({ color: '#7d6a58', alphaTest: 0, vertexColors: false }, true); g.customProgramCacheKey = () => 'woodFade'; return (mats.farWood = g); }

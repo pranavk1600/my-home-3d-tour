@@ -7,11 +7,11 @@ import { OrbitControls } from '@react-three/drei';
 import { Footprints, Moon, Sun } from 'lucide-react';
 import { LABELS, LEVEL, toWorld } from './house.js';
 import { createWorld } from './physics.js';
-import { House, shared, solids } from './model.jsx';
+import { forget, House, shared, solids } from './model.jsx';
 import { Walker, WalkUI } from './walk.jsx';
 import { Landscape, site } from './landscape.jsx';
 import { GATES, PLOT } from './site.js';
-import { createGovernor, Q } from './quality.js';
+import { createGovernor, pace, Q, remember } from './quality.js';
 import { screenLike } from './mirrors.jsx';
 import { ANGLES, FLOOR_SHOTS, frame, SUBJECT, topOf } from './framing.js';
 import './base.css';
@@ -80,7 +80,7 @@ function TagMover({ view, layer }) {
 const SKY = {
   side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
   uniforms: { gain: { value: 1 }, eve: { value: 0 } },
-  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p; }',
+  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }',
   fragmentShader: `varying vec3 d; uniform float gain; uniform float eve;
     float h(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
     float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(h(i), h(i+vec2(1,0)), f.x), mix(h(i+vec2(0,1)), h(i+vec2(1,1)), f.x), f.y); }
@@ -126,7 +126,7 @@ function Surroundings({ walking, evening, sky, onReflections }) {
       <hemisphereLight color={S.sky} groundColor={S.earth} intensity={S.hemi} />
       <directionalLight position={SUN} intensity={S.sun} color={S.tint} castShadow shadow-mapSize={sky.shadow} shadow-bias={-4e-4} shadow-normalBias={0.05}
         shadow-camera-left={SHADOW.min.x - 1} shadow-camera-right={SHADOW.max.x + 1} shadow-camera-top={SHADOW.max.y + 1} shadow-camera-bottom={SHADOW.min.y - 1} shadow-camera-near={-SHADOW.max.z - 20} shadow-camera-far={-SHADOW.min.z + 5} />
-      <mesh ref={dome} frustumCulled={false} renderOrder={-1} material={mat}><sphereGeometry args={[1400, 32, 16]} /></mesh>
+      <mesh ref={dome} frustumCulled={false} renderOrder={3} /* last, and only where nothing stands in front: the clouds are costly */ material={mat}><sphereGeometry args={[1400, 32, 16]} /></mesh>
     </>
   );
 }
@@ -134,11 +134,11 @@ function Surroundings({ walking, evening, sky, onReflections }) {
 // in small portions. Otherwise each of them would stop the view for a moment when it first comes into sight
 const pause = () => new Promise((r) => setTimeout(r)), limit = (ms) => new Promise((r) => setTimeout(r, ms));
 function Ready({ house, onReady }) {
-  const { gl, scene, camera, invalidate } = useThree();
+  const { gl, scene, camera, invalidate, setDpr } = useThree();
   useEffect(() => {
     let live = true;
     // Back from another app, or after the phone took the graphics memory away: draw again, since nothing else asks for it
-    const again = () => { gl.shadowMap.needsUpdate = true; invalidate(); }, back = () => { if (!document.hidden) invalidate(); };
+    const again = () => { if (Q.release) { location.reload(); return; } gl.shadowMap.needsUpdate = true; invalidate(); }, back = () => { if (!document.hidden) invalidate(); };
     gl.domElement.addEventListener('webglcontextrestored', again); document.addEventListener('visibilitychange', back);
     (async () => {
       const root = house.current;
@@ -151,6 +151,12 @@ function Ready({ house, onReady }) {
         const was = []; root.visible = true; root.traverse((o) => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
         const tiny = screenLike(16, 16), before = gl.getRenderTarget(); gl.shadowMap.needsUpdate = true;
         try { gl.setRenderTarget(tiny); gl.render(scene, camera); } finally { gl.setRenderTarget(before); for (const [o, v, f] of was) { o.visible = v; o.frustumCulled = f; } tiny.dispose(); }
+        if (!live) return;
+        if (Q.release) for (const p of pictures) { const i = p.image; if (i instanceof HTMLCanvasElement) i.width = i.height = 0; else if (p.isDataTexture) i.data = null; } if (Q.release) forget(); // the graphics chip has its own copy now
+        if (Q.adapt) { // How long does this phone really take? Start with fewer pixels if it is slow
+          const c = gl.getContext(), px = new Uint8Array(4), took = []; for (let i = 0; i < 4; i++) { const t = performance.now(); gl.render(scene, camera); c.readPixels(0, 0, 1, 1, c.RGBA, c.UNSIGNED_BYTE, px); took.push(performance.now() - t); await pause(); }
+          const ms = Math.min(...took.slice(1)); if (ms > 28) { Q.dpr = ms > 60 ? Q.min : Math.max(Q.min, Q.dpr * 0.85); setDpr(Q.dpr); }
+        }
       } catch (e) { console.warn('Warm-up skipped', e); }
       if (!live) return;
       root.visible = true; gl.shadowMap.needsUpdate = true; invalidate(); requestAnimationFrame(() => requestAnimationFrame(onReady));
@@ -163,11 +169,17 @@ function Ready({ house, onReady }) {
 // A new ratio costs one slow frame, so a sharper picture waits until the view is at rest
 function Governor() {
   const judge = useMemo(() => createGovernor(Q), []), setDpr = useThree((s) => s.setDpr), last = useRef(0), later = useRef(0);
-  const set = (v) => { later.current = 0; Q.dpr = v; setDpr(v); };
-  useFrame((_, delta) => { last.current = performance.now(); const v = judge(delta); if (v) v < Q.dpr ? set(v) : (later.current = v); }, -3);
+  const set = (v) => { later.current = 0; Q.dpr = v; setDpr(v); }, size = useRef(''), told = useRef(false);
+  useFrame(({ gl }, delta) => {
+    const now = performance.now(), c = gl.domElement, is = c.width + 'x' + c.height, since = pace.at(now, !Q.pace || is !== size.current); size.current = is; last.current = now; if (!pace.due) return;
+    const v = judge(delta > 0.25 ? 1 : since); if (v) v < Q.dpr ? set(v) : (later.current = v); size.current = c.width + 'x' + c.height;
+    if (judge.spent && !told.current) { told.current = true; Q.mirrorEvery = Math.max(4, Q.mirrorEvery); remember(); }
+  }, -3);
   useEffect(() => { const t = setInterval(() => { if (later.current && performance.now() - last.current > 200) set(later.current); }, 150); return () => clearInterval(t); }, []);
   return null;
 }
+// Mid-range and budget phones: draws the frames that are due. A frame left out keeps the last picture on the screen
+function Paced() { useFrame(({ gl, scene, camera, invalidate }) => { if (pace.due) gl.render(scene, camera); else invalidate(); }, 1); return null; }
 function PartWatcher({ view }) { const { gl, invalidate } = useThree(); useEffect(() => { gl.shadowMap.needsUpdate = true; invalidate(); }, [view]); return null; }
 
 class Guard extends Component {
@@ -196,7 +208,7 @@ function App() {
           camera={{ fov: 13.5, near: 5, far: 5000, position: [200, 22, -147] }} aria-label="3D model of the house">
           <Surroundings walking={walking} evening={evening} sky={sky} onReflections={setReflections} />
           <Suspense fallback={null}><group ref={house} visible={false}><House view={view} world={world} maxAniso={Q.aniso} reflections={reflections} /><Landscape walking={walking} evening={evening} world={world} small={Q.small} /></group>{reflections && <Ready house={house} onReady={done} />}</Suspense>
-          {Q.adapt && ready && <Governor />}
+          {Q.adapt && ready && <Governor />}{Q.pace && ready && <Paced />}
           <PartWatcher view={view} />
           {walking ? <Walker world={world} control={control} /> : <><TagMover view={view} layer={layer} /><OrbitCamera shot={cam} move={move} /></>}
         </Canvas>

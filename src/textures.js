@@ -30,8 +30,10 @@ export function surface(size, fx, fy, relief, paint) {
     a.data[i * 4] = p[0]; a.data[i * 4 + 1] = p[1]; a.data[i * 4 + 2] = p[2]; a.data[i * 4 + 3] = 255; h[i] = p[3];
     r.data[i * 4] = 255; r.data[i * 4 + 1] = p[4] * 255; r.data[i * 4 + 2] = 0; r.data[i * 4 + 3] = 255;
   }
+  let gloss = 0; for (let i = 1; i < r.data.length; i += 4) gloss += r.data[i];
   normals(h, n, relief, b.data); X.putImageData(a, 0, 0); Y.putImageData(b, 0, 0); R.putImageData(r, 0, 0);
-  return { map: wrap(cc, fx, fy, true), normalMap: wrap(nc, fx, fy), roughnessMap: wrap(rc, fx, fy) };
+  const roughnessMap = wrap(rc, fx, fy); roughnessMap.userData.mean = gloss / (n * n * 255);
+  return { map: wrap(cc, fx, fy, true), normalMap: wrap(nc, fx, fy), roughnessMap };
 }
 function normals(h, n, k, out) {
   for (let y = 0; y < n; y++) {

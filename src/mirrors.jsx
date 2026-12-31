@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Q } from './quality.js';
+import { pace, Q } from './quality.js';
 
 // A target that takes the same colours as the screen, so every material draws into it with the shader it already has.
 // With an ordinary target three.js builds a second shader for each material, which froze phones for seconds
@@ -36,7 +36,7 @@ export function Mirrors({ list, shared, world }) {
     const before = gl.getRenderTarget(); r.visible = false; gl.setRenderTarget(u.target); gl.render(scene, eye); gl.setRenderTarget(before); r.visible = true;
   };
   useFrame(() => {
-    let best = null, near = 15; tick.current++; camera.getWorldDirection(look);
+    if (!pace.due) return; let best = null, near = 15; tick.current++; camera.getWorldDirection(look);
     if (shared.uBake.value === 1 && camera.near < 1) for (const r of group.children) { v.copy(r.position).sub(camera.position); const d = v.length(); if (d < near && Math.abs(v.y) < 5 && v.dot(r.userData.out) < 0 && (d < 3 || v.dot(look) / d > 0.45)) { near = d; best = r; } }
     for (const r of group.children) r.visible = r === best;
     if (!best) return;
